@@ -1,0 +1,817 @@
+// @ts-check
+
+/**
+ * Room flow for the slice: walk, sword, monks, the warden, hearts, doors.
+ * The forward door stays locked until every enemy is dead.
+ * The entry seals once the hero leaves it. There is no way back.
+ * Leaving through the open door fades for 150ms, loads the next room,
+ * and fades back in. Death fades longer, respawns this room at S with
+ * 3 hearts, and adds one to deaths (the log). Potions already carried stay.
+ * Pickups clear on respawn and when the room ends. A death in the boss room
+ * keeps the Warden's current HP. Its position, lunge, and shot start over,
+ * and any shot in flight is removed. Deaths in every other room respawn
+ * the enemies at full health. The room's tier chooses which markers are
+ * archivists, and a death keeps that choice.
+ * The exit door does not load another room. It marks the run complete.
+ * The next room name comes from outside. This file does not pick an order.
+ * Plain ESM: do not import React, React Native, or Expo.
+ */
+
+import { roomByName, resolveTiles } from '../content/rooms.js';
+import { TILE } from './collision.js';
+import {
+  FLASH_SECONDS,
+  HURT_INVULN,
+  SWORD_ACTIVE,
+  SWORD_COOLDOWN,
+  awayFacing,
+  bodyRect,
+  inkRect,
+  knockback,
+  rectsOverlap,
+  swordRect,
+} from './combat.js';
+import {
+  assignEnemyRoles,
+  createArchivists,
+  createBoss,
+  createMonks,
+  stepArchivists,
+  stepBoss,
+  stepMonk,
+} from './enemies.js';
+import { createSliceHero, MAX_HP, stepSliceHero } from './sliceHero.js';
+
+export const FADE_SECONDS = 0.35;
+export const ROOM_FADE_SECONDS = 0.15;
+export const RESPAWN_HP = 3;
+export const CAMPFIRE_SECONDS = 2;
+export const POTION_CAP = 2;
+export const POTION_HEAL = 2;
+export const HEART_DROP_CHANCE = 0.15;
+export const HEART_DROP_SECONDS = 8;
+
+/**
+ * @typedef {import('./sliceHero.js').SliceHero} SliceHero
+ * @typedef {import('./enemies.js').Monk} Monk
+ * @typedef {import('./enemies.js').Archivist} Archivist
+ * @typedef {import('./enemies.js').Boss} Boss
+ * @typedef {import('./enemies.js').Shot} Shot
+ * @typedef {import('../content/rooms.js').Cell} Cell
+ * @typedef {'play' | 'fadeOut' | 'fadeIn' | 'roomOut' | 'roomIn'} Phase
+ * @typedef {'swing' | 'hurt' | 'potion'} WorldEvent
+ * @typedef {{ x: number, y: number, age: number }} HeartPickup
+ * @typedef {{
+ *   hero: SliceHero,
+ *   monks: Monk[],
+ *   archivists: Archivist[],
+ *   boss: Boss | null,
+ *   shot: Shot | null,
+ *   inks: Shot[],
+ *   tier: number,
+ *   nextTier: number | null,
+ *   archivistsKilled: number,
+ *   inkHitsTaken: number,
+ *   phase: Phase,
+ *   fade: number,
+ *   deaths: number,
+ *   bossDeaths: number,
+ *   bossHpAtEachDeath: number[],
+ *   damageTaken: number,
+ *   roomName: string,
+ *   nextRoom: string | null,
+ *   sealed: boolean,
+ *   tiles: string[][],
+ *   rng: () => number,
+ *   wrapUp: boolean,
+ *   lootTaken: boolean,
+ *   potions: number,
+ *   potionsFound: number,
+ *   potionsUsed: number,
+ *   heartsPickedUp: number,
+ *   pickups: HeartPickup[],
+ *   runComplete: boolean,
+ *   sign: string | null,
+ *   campfireHold: number,
+ * }} SliceWorld
+ * @typedef {{
+ *   move: { x: number, y: number } | null,
+ *   attack: boolean,
+ *   interact?: boolean,
+ *   interactHeld?: boolean,
+ *   wrap?: boolean,
+ *   dismiss?: boolean,
+ *   usePotion?: boolean,
+ *   nextRoom?: string,
+ *   nextTier?: number,
+ * }} WorldInput
+ */
+
+/** Stable empty lists so an idle room can keep the same world object. */
+const NO_ARCHIVISTS = /** @type {Archivist[]} */ ([]);
+const NO_INKS = /** @type {Shot[]} */ ([]);
+
+/** Stable empty list so a room with no pickups can keep the same world object. */
+const NO_PICKUPS = /** @type {HeartPickup[]} */ ([]);
+
+/**
+ * @param {string} name
+ * @param {() => number} rng
+ * @param {number} hp
+ * @param {boolean} lootTaken
+ * @param {number | null} [bossHp] HP to keep. Null builds the Warden at full health.
+ * @param {number} [tier] Tension tier at the start of this visit. The boss room ignores it.
+ * @returns {Pick<SliceWorld, 'roomName' | 'rng' | 'hero' | 'monks' | 'archivists' | 'boss' | 'shot' | 'inks' | 'tier' | 'sealed' | 'tiles' | 'sign' | 'campfireHold'>}
+ */
+function loadRoom(name, rng, hp, lootTaken, bossHp = null, tier = 0) {
+  const template = roomByName(name);
+  let boss = template.bosses[0] ? createBoss(template.bosses[0]) : null;
+  if (boss && bossHp != null) {
+    boss = { ...boss, hp: bossHp, alive: bossHp > 0 };
+  }
+  const roles =
+    template.bosses.length > 0
+      ? { monks: template.monks, archivists: [] }
+      : assignEnemyRoles(template.monks, template.spawn, tier);
+  const archivists = roles.archivists.length === 0 ? NO_ARCHIVISTS : createArchivists(roles.archivists);
+  const doorOpen = roles.monks.length === 0 && archivists.length === 0 && !(boss && boss.alive);
+  return {
+    roomName: name,
+    rng,
+    hero: createSliceHero(template.spawn, hp),
+    monks: createMonks(roles.monks),
+    archivists,
+    boss,
+    shot: null,
+    inks: NO_INKS,
+    tier,
+    sealed: false,
+    tiles: resolveTiles(template, {
+      sealed: false,
+      doorOpen,
+      chestOpen: lootTaken && template.chests.length > 0,
+    }),
+    sign: null,
+    campfireHold: 0,
+  };
+}
+
+/**
+ * @param {SliceWorld} world
+ * @param {ReturnType<typeof loadRoom>} loaded
+ * @param {Phase} phase
+ * @param {number} fade
+ * @param {number} deaths
+ * @returns {SliceWorld}
+ */
+function carry(world, loaded, phase, fade, deaths) {
+  return {
+    ...loaded,
+    phase,
+    fade,
+    deaths,
+    bossDeaths: world.bossDeaths ?? 0,
+    bossHpAtEachDeath: world.bossHpAtEachDeath ?? [],
+    damageTaken: world.damageTaken ?? 0,
+    nextRoom: null,
+    wrapUp: world.wrapUp,
+    lootTaken: world.lootTaken,
+    potions: world.potions ?? 0,
+    potionsFound: world.potionsFound ?? 0,
+    potionsUsed: world.potionsUsed ?? 0,
+    heartsPickedUp: world.heartsPickedUp ?? 0,
+    pickups: NO_PICKUPS,
+    archivistsKilled: world.archivistsKilled ?? 0,
+    inkHitsTaken: world.inkHitsTaken ?? 0,
+    nextTier: null,
+    runComplete: false,
+  };
+}
+
+/**
+ * @param {{ roomName?: string, rng?: () => number, tier?: number }} [options]
+ * @returns {SliceWorld}
+ */
+export function createWorld(options = {}) {
+  const rng = options.rng ?? Math.random;
+  const roomName = options.roomName ?? 'start';
+  return {
+    ...loadRoom(roomName, rng, MAX_HP, false, null, options.tier ?? 0),
+    phase: 'play',
+    fade: 0,
+    deaths: 0,
+    bossDeaths: 0,
+    bossHpAtEachDeath: [],
+    damageTaken: 0,
+    nextRoom: null,
+    wrapUp: false,
+    lootTaken: false,
+    potions: 0,
+    potionsFound: 0,
+    potionsUsed: 0,
+    heartsPickedUp: 0,
+    pickups: NO_PICKUPS,
+    archivistsKilled: 0,
+    inkHitsTaken: 0,
+    nextTier: null,
+    runComplete: false,
+  };
+}
+
+/**
+ * @param {SliceWorld} world
+ * @param {WorldInput} input
+ * @param {number} dtSeconds
+ * @param {string[][]} [tiles]
+ * @returns {{ world: SliceWorld, events: WorldEvent[] }}
+ */
+export function stepWorld(world, input, dtSeconds, tiles = world.tiles) {
+  if (input.nextRoom && input.nextRoom !== world.nextRoom) {
+    world = { ...world, nextRoom: input.nextRoom, nextTier: input.nextTier ?? world.nextTier ?? null };
+  }
+  if (world.runComplete) return { world, events: [] };
+  if (world.phase !== 'play') return stepFade(world, dtSeconds);
+  return stepPlay(world, input, dtSeconds, tiles);
+}
+
+/**
+ * @param {SliceWorld} world
+ * @param {number} dtSeconds
+ * @returns {{ world: SliceWorld, events: WorldEvent[] }}
+ */
+function stepFade(world, dtSeconds) {
+  const limit = world.phase === 'roomOut' || world.phase === 'roomIn' ? ROOM_FADE_SECONDS : FADE_SECONDS;
+  const fade = world.fade + dtSeconds;
+  if (fade < limit) return { world: { ...world, fade }, events: [] };
+  if (world.phase === 'fadeOut') {
+    const boss = world.roomName === 'boss' ? world.boss : null;
+    const died =
+      boss && boss.alive
+        ? {
+            ...world,
+            bossDeaths: (world.bossDeaths ?? 0) + 1,
+            bossHpAtEachDeath: [...(world.bossHpAtEachDeath ?? []), boss.hp],
+          }
+        : world;
+    return {
+      world: carry(
+        died,
+        loadRoom(world.roomName, world.rng, RESPAWN_HP, world.lootTaken, boss ? boss.hp : null, world.tier ?? 0),
+        'fadeIn',
+        0,
+        world.deaths + 1,
+      ),
+      events: [],
+    };
+  }
+  if (world.phase === 'roomOut') {
+    if (!world.nextRoom) {
+      return { world: { ...world, fade: Math.min(fade, limit) }, events: [] };
+    }
+    return {
+      world: carry(
+        world,
+        loadRoom(world.nextRoom, world.rng, world.hero.hp, world.lootTaken, null, world.nextTier ?? 0),
+        'roomIn',
+        0,
+        world.deaths,
+      ),
+      events: [],
+    };
+  }
+  return { world: { ...world, phase: 'play', fade: 0 }, events: [] };
+}
+
+/**
+ * @param {{ x: number, y: number }} hero
+ * @param {Cell} cell
+ * @returns {boolean}
+ */
+function overlapsCell(hero, cell) {
+  return rectsOverlap(bodyRect(hero.x, hero.y), {
+    x: cell.col * TILE,
+    y: cell.row * TILE,
+    w: TILE,
+    h: TILE,
+  });
+}
+
+/**
+ * The tile directly ahead of the hero's center.
+ * @param {SliceHero} hero
+ * @returns {Cell}
+ */
+function facedCell(hero) {
+  const col = Math.floor((hero.x + TILE / 2) / TILE);
+  const row = Math.floor((hero.y + TILE / 2) / TILE);
+  if (hero.facing === 'left') return { col: col - 1, row };
+  if (hero.facing === 'right') return { col: col + 1, row };
+  if (hero.facing === 'up') return { col, row: row - 1 };
+  return { col, row: row + 1 };
+}
+
+/**
+ * @param {SliceWorld} world
+ * @param {SliceHero} hero
+ * @param {Monk[]} monks
+ * @param {Boss | null} boss
+ * @param {Archivist[]} archivists
+ * @returns {{ sealed: boolean, tiles: string[][], entering: boolean, runComplete: boolean } | null}
+ */
+function applyRoom(world, hero, monks, boss, archivists) {
+  if (!world.roomName) return null;
+  const template = roomByName(world.roomName);
+  const sealed = world.sealed || !overlapsCell(hero, template.spawn);
+  const doorOpen =
+    monks.every((monk) => !monk.alive) &&
+    archivists.every((archivist) => !archivist.alive) &&
+    !(boss && boss.alive);
+  const wasOpen = world.tiles?.[template.door.row]?.[template.door.col] === 'doorOpen';
+  const chestOpen = world.lootTaken && template.chests.length > 0;
+  const chestWasOpen = world.tiles?.[template.chests[0]?.row]?.[template.chests[0]?.col] === 'chestOpen';
+  const tiles =
+    sealed === world.sealed && doorOpen === wasOpen && chestOpen === chestWasOpen
+      ? world.tiles
+      : resolveTiles(template, { sealed, doorOpen, chestOpen });
+  const onDoor = doorOpen && hero.hp > 0 && overlapsCell(hero, template.door);
+  const runComplete = onDoor && world.roomName === 'exit';
+  return { sealed, tiles, entering: onDoor && !runComplete, runComplete };
+}
+
+/**
+ * @param {SliceWorld} world
+ * @param {SliceHero} hero
+ * @param {boolean} interactEdge
+ * @param {boolean} held
+ * @param {number} dtSeconds
+ * @returns {{ hero: SliceHero, lootTaken: boolean, sign: string | null, campfireHold: number, potions: number, potionsFound: number }}
+ */
+function interact(world, hero, interactEdge, held, dtSeconds) {
+  let lootTaken = world.lootTaken;
+  let potions = world.potions ?? 0;
+  let potionsFound = world.potionsFound ?? 0;
+  let sign = world.sign;
+  let campfireHold = world.campfireHold;
+  if (!world.roomName) return { hero, lootTaken, sign, campfireHold, potions, potionsFound };
+  const template = roomByName(world.roomName);
+  const cell = facedCell(hero);
+  const id = template.grid[cell.row]?.[cell.col];
+  if (interactEdge && !sign) {
+    if (id === 'chest' && !lootTaken) {
+      lootTaken = true;
+      if (potions < POTION_CAP) {
+        potions += 1;
+        potionsFound += 1;
+      }
+    }
+    if (id === 'sign') {
+      const found = template.signs.find((item) => item.col === cell.col && item.row === cell.row);
+      if (found?.text) sign = found.text;
+    }
+  }
+  const onFire = template.campfires.some((item) => item.col === cell.col && item.row === cell.row);
+  if (held && onFire && hero.hp > 0) {
+    campfireHold += dtSeconds;
+    if (campfireHold + 1e-4 >= CAMPFIRE_SECONDS) {
+      hero = { ...hero, hp: MAX_HP };
+      campfireHold = 0;
+    }
+  } else if (campfireHold !== 0) {
+    campfireHold = 0;
+  }
+  return { hero, lootTaken, sign, campfireHold, potions, potionsFound };
+}
+
+/**
+ * @param {SliceWorld} world
+ * @param {WorldInput} input
+ * @param {number} dtSeconds
+ * @param {string[][]} tiles
+ * @returns {{ world: SliceWorld, events: WorldEvent[] }}
+ */
+function stepPlay(world, input, dtSeconds, tiles) {
+  /** @type {WorldEvent[]} */
+  const events = [];
+  let hero = world.hero;
+  let potions = world.potions ?? 0;
+  let potionsUsed = world.potionsUsed ?? 0;
+  if (input.usePotion && potions > 0 && hero.hp > 0 && hero.hp < MAX_HP) {
+    potions -= 1;
+    potionsUsed += 1;
+    hero = { ...hero, hp: Math.min(MAX_HP, hero.hp + POTION_HEAL) };
+    events.push('potion');
+  }
+  if (input.attack && hero.swordWait <= 0 && hero.hp > 0) {
+    hero = {
+      ...hero,
+      swordLeft: SWORD_ACTIVE,
+      swordWait: SWORD_COOLDOWN,
+      swordFacing: hero.facing,
+      swordHit: false,
+    };
+    events.push('swing');
+  }
+  hero = stepSliceHero(hero, input.move, dtSeconds, tiles);
+  let monks = world.monks.map((monk) => stepMonk(monk, hero, dtSeconds, tiles));
+  let boss = world.boss;
+  let shot = world.shot;
+  if (boss) {
+    const stepped = stepBoss(boss, hero, dtSeconds, tiles, shot);
+    boss = stepped.boss;
+    shot = stepped.shot;
+  }
+  const steppedArchivists = stepArchivists(
+    world.archivists ?? NO_ARCHIVISTS,
+    hero,
+    dtSeconds,
+    tiles,
+    world.inks ?? NO_INKS,
+  );
+  let archivists = steppedArchivists.archivists;
+  let inks = steppedArchivists.inks;
+
+  if (hero.swordLeft > 0 && !hero.swordHit) {
+    const box = swordRect(hero.x, hero.y, hero.swordFacing);
+    let struck = false;
+    monks = monks.map((monk) => {
+      if (struck || !monk.alive) return monk;
+      if (!rectsOverlap(box, bodyRect(monk.x, monk.y))) return monk;
+      struck = true;
+      const knocked = knockback(monk.x, monk.y, hero.swordFacing, tiles);
+      const hp = monk.hp - 1;
+      return { ...monk, ...knocked, hp, alive: hp > 0, flash: FLASH_SECONDS };
+    });
+    if (!struck) {
+      archivists = archivists.map((archivist) => {
+        if (struck || !archivist.alive) return archivist;
+        if (!rectsOverlap(box, bodyRect(archivist.x, archivist.y))) return archivist;
+        struck = true;
+        const knocked = knockback(archivist.x, archivist.y, hero.swordFacing, tiles);
+        const hp = archivist.hp - 1;
+        return { ...archivist, ...knocked, hp, alive: hp > 0, flash: FLASH_SECONDS };
+      });
+    }
+    if (!struck && boss && boss.alive && rectsOverlap(box, bodyRect(boss.x, boss.y))) {
+      struck = true;
+      const knocked = knockback(boss.x, boss.y, hero.swordFacing, tiles, TILE / 2);
+      const hp = boss.hp - 1;
+      boss = { ...boss, ...knocked, hp, alive: hp > 0, flash: FLASH_SECONDS };
+      if (!boss.alive) shot = null;
+    }
+    if (struck) hero = { ...hero, swordHit: true };
+  }
+
+  const born = [
+    ...heartDrops(world.monks, monks, world.rng),
+    ...heartDrops(world.archivists ?? NO_ARCHIVISTS, archivists, world.rng),
+  ];
+  let pickups = born.length === 0 ? (world.pickups ?? NO_PICKUPS) : [...(world.pickups ?? []), ...born];
+  const archivistsKilled = (world.archivistsKilled ?? 0) + deathsBetween(world.archivists ?? NO_ARCHIVISTS, archivists);
+  let inkHitsTaken = world.inkHitsTaken ?? 0;
+
+  if (hero.invuln <= 0 && hero.hp > 0) {
+    const body = bodyRect(hero.x, hero.y);
+    const monk = monks.find((item) => item.alive && rectsOverlap(body, bodyRect(item.x, item.y)));
+    const archivist =
+      !monk && archivists.find((item) => item.alive && rectsOverlap(body, bodyRect(item.x, item.y)));
+    const bossTouch = !monk && !archivist && boss && boss.alive && rectsOverlap(body, bodyRect(boss.x, boss.y));
+    const from = monk ?? archivist ?? (bossTouch ? boss : null);
+    if (from) {
+      const hp = hero.hp - 1;
+      const knocked = knockback(hero.x, hero.y, awayFacing(from, hero), tiles);
+      hero = { ...hero, ...knocked, hp, invuln: HURT_INVULN };
+      events.push('hurt');
+      if (hp <= 0) {
+        return {
+          world: finish(
+            { ...world, pickups, archivists, inks, archivistsKilled, inkHitsTaken },
+            tickHero(hero, dtSeconds),
+            monks,
+            boss,
+            shot,
+            input,
+            'fadeOut',
+            events,
+          ),
+          events,
+        };
+      }
+    }
+  }
+
+  if (shot && hero.hp > 0 && rectsOverlap(bodyRect(shot.x, shot.y), bodyRect(hero.x, hero.y))) {
+    const from = shot;
+    shot = null;
+    if (hero.invuln <= 0) {
+      const hp = hero.hp - 1;
+      const knocked = knockback(hero.x, hero.y, awayFacing(from, hero), tiles);
+      hero = { ...hero, ...knocked, hp, invuln: HURT_INVULN };
+      events.push('hurt');
+      if (hp <= 0) {
+        return {
+          world: finish(
+            { ...world, pickups, archivists, inks, archivistsKilled, inkHitsTaken },
+            tickHero(hero, dtSeconds),
+            monks,
+            boss,
+            shot,
+            input,
+            'fadeOut',
+            events,
+          ),
+          events,
+        };
+      }
+    }
+  }
+
+  if (inks.length > 0 && hero.hp > 0) {
+    /** @type {Shot[]} */
+    const kept = [];
+    let removed = false;
+    for (let index = 0; index < inks.length; index += 1) {
+      const ink = inks[index];
+      if (!ink) continue;
+      if (!rectsOverlap(inkRect(ink.x, ink.y), bodyRect(hero.x, hero.y))) {
+        kept.push(ink);
+        continue;
+      }
+      removed = true;
+      if (hero.invuln > 0) continue;
+      const hp = hero.hp - 1;
+      const knocked = knockback(hero.x, hero.y, awayFacing(ink, hero), tiles);
+      hero = { ...hero, ...knocked, hp, invuln: HURT_INVULN };
+      inkHitsTaken += 1;
+      events.push('hurt');
+      if (hp <= 0) {
+        return {
+          world: finish(
+            {
+              ...world,
+              pickups,
+              archivists,
+              inks: kept.concat(inks.slice(index + 1)),
+              archivistsKilled,
+              inkHitsTaken,
+            },
+            tickHero(hero, dtSeconds),
+            monks,
+            boss,
+            shot,
+            input,
+            'fadeOut',
+            events,
+          ),
+          events,
+        };
+      }
+    }
+    if (removed) inks = kept;
+  }
+
+  hero = tickHero(hero, dtSeconds);
+  const collected = takeHearts(pickups, hero, dtSeconds);
+  pickups = collected.pickups;
+  if (collected.gained > 0) hero = { ...hero, hp: collected.hp };
+  const heartsPickedUp = (world.heartsPickedUp ?? 0) + collected.gained;
+  const used = interact(
+    { ...world, potions, potionsFound: world.potionsFound ?? 0 },
+    hero,
+    input.interact === true,
+    input.interactHeld === true,
+    dtSeconds,
+  );
+  hero = used.hero;
+  potions = used.potions;
+  const potionsFound = used.potionsFound;
+  const lootTaken = used.lootTaken;
+  const sign = input.dismiss ? null : used.sign;
+  const campfireHold = used.campfireHold;
+  const wrapUp = world.wrapUp || input.wrap === true;
+  const room = applyRoom({ ...world, lootTaken }, hero, monks, boss, archivists);
+  const carried = {
+    potions,
+    potionsFound,
+    potionsUsed,
+    heartsPickedUp,
+    pickups,
+  };
+  if (room?.runComplete) {
+    return {
+      world: {
+        ...world,
+        hero,
+        monks,
+        archivists,
+        boss,
+        shot,
+        inks,
+        archivistsKilled,
+        inkHitsTaken,
+        sealed: room.sealed,
+        tiles: room.tiles,
+        lootTaken,
+        ...carried,
+        pickups: NO_PICKUPS,
+        sign: null,
+        campfireHold,
+        wrapUp,
+        runComplete: true,
+        damageTaken: damageAfter(world, events),
+      },
+      events,
+    };
+  }
+  if (room?.entering) {
+    return {
+      world: {
+        ...world,
+        hero,
+        monks,
+        archivists,
+        boss,
+        shot,
+        inks,
+        archivistsKilled,
+        inkHitsTaken,
+        sealed: room.sealed,
+        tiles: room.tiles,
+        lootTaken,
+        ...carried,
+        pickups: NO_PICKUPS,
+        sign: null,
+        campfireHold: 0,
+        wrapUp,
+        phase: 'roomOut',
+        fade: 0,
+        damageTaken: damageAfter(world, events),
+      },
+      events,
+    };
+  }
+  const sealed = room ? room.sealed : world.sealed;
+  const nextTiles = room ? room.tiles : world.tiles;
+  if (
+    hero === world.hero &&
+    monks.every((monk, index) => monk === world.monks[index]) &&
+    archivists.length === (world.archivists ?? NO_ARCHIVISTS).length &&
+    archivists.every((archivist, index) => archivist === (world.archivists ?? NO_ARCHIVISTS)[index]) &&
+    boss === world.boss &&
+    shot === world.shot &&
+    inks === (world.inks ?? NO_INKS) &&
+    archivistsKilled === (world.archivistsKilled ?? 0) &&
+    inkHitsTaken === (world.inkHitsTaken ?? 0) &&
+    events.length === 0 &&
+    sealed === world.sealed &&
+    nextTiles === world.tiles &&
+    lootTaken === world.lootTaken &&
+    potions === (world.potions ?? 0) &&
+    potionsFound === (world.potionsFound ?? 0) &&
+    potionsUsed === (world.potionsUsed ?? 0) &&
+    heartsPickedUp === (world.heartsPickedUp ?? 0) &&
+    pickups === (world.pickups ?? NO_PICKUPS) &&
+    sign === world.sign &&
+    campfireHold === world.campfireHold &&
+    wrapUp === world.wrapUp
+  ) {
+    return { world, events };
+  }
+  return {
+    world: {
+      ...world,
+      hero,
+      monks,
+      archivists,
+      boss,
+      shot,
+      inks,
+      archivistsKilled,
+      inkHitsTaken,
+      sealed,
+      tiles: nextTiles,
+      lootTaken,
+      ...carried,
+      sign,
+      campfireHold,
+      wrapUp,
+      damageTaken: damageAfter(world, events),
+    },
+    events,
+  };
+}
+
+/**
+ * Death still records the swing and the room flags from this step.
+ * @param {SliceWorld} world
+ * @param {SliceHero} hero
+ * @param {Monk[]} monks
+ * @param {Boss | null} boss
+ * @param {Shot | null} shot
+ * @param {WorldInput} input
+ * @param {'fadeOut'} phase
+ * @param {WorldEvent[]} events
+ * @returns {SliceWorld}
+ */
+function finish(world, hero, monks, boss, shot, input, phase, events) {
+  return {
+    ...world,
+    hero,
+    monks,
+    boss,
+    shot,
+    sign: null,
+    campfireHold: 0,
+    damageTaken: damageAfter(world, events),
+    wrapUp: world.wrapUp || input.wrap === true,
+    phase,
+    fade: 0,
+  };
+}
+
+/**
+ * @param {{ alive: boolean }[]} before
+ * @param {{ alive: boolean }[]} after
+ * @returns {number}
+ */
+function deathsBetween(before, after) {
+  let count = 0;
+  for (let index = 0; index < after.length; index += 1) {
+    const next = after[index];
+    if (before[index]?.alive && next && !next.alive) count += 1;
+  }
+  return count;
+}
+
+/**
+ * Hits only. A heal in the same step does not erase the hit.
+ * @param {SliceWorld} world
+ * @param {WorldEvent[]} events
+ * @returns {number}
+ */
+function damageAfter(world, events) {
+  const before = world.damageTaken ?? 0;
+  return before + (events.includes('hurt') ? 1 : 0);
+}
+
+/**
+ * A monk or an archivist that just died leaves a heart 15% of the time. The Warden does not.
+ * @param {{ alive: boolean, x: number, y: number }[]} before
+ * @param {{ alive: boolean, x: number, y: number }[]} after
+ * @param {(() => number) | undefined} rng
+ * @returns {HeartPickup[]}
+ */
+function heartDrops(before, after, rng) {
+  /** @type {HeartPickup[]} */
+  const drops = [];
+  for (let index = 0; index < after.length; index += 1) {
+    const monk = after[index];
+    if (!before[index]?.alive || !monk || monk.alive) continue;
+    const roll = rng ? rng() : 1;
+    if (roll >= HEART_DROP_CHANCE) continue;
+    drops.push({ x: monk.x, y: monk.y, age: 0 });
+  }
+  return drops;
+}
+
+/**
+ * Hearts older than 8 seconds are gone. Walking over one restores a heart
+ * unless the hero is already full, in which case it stays.
+ * @param {HeartPickup[]} pickups
+ * @param {SliceHero} hero
+ * @param {number} dtSeconds
+ * @returns {{ pickups: HeartPickup[], hp: number, gained: number }}
+ */
+function takeHearts(pickups, hero, dtSeconds) {
+  if (pickups.length === 0) return { pickups, hp: hero.hp, gained: 0 };
+  let hp = hero.hp;
+  let gained = 0;
+  /** @type {HeartPickup[]} */
+  const next = [];
+  const body = bodyRect(hero.x, hero.y);
+  for (const drop of pickups) {
+    const age = drop.age + dtSeconds;
+    if (age >= HEART_DROP_SECONDS) continue;
+    const tile = { x: drop.x, y: drop.y, w: TILE, h: TILE };
+    if (hp > 0 && hp < MAX_HP && rectsOverlap(body, tile)) {
+      hp = Math.min(MAX_HP, hp + 1);
+      gained += 1;
+      continue;
+    }
+    next.push(age === drop.age ? drop : { ...drop, age });
+  }
+  return { pickups: next, hp, gained };
+}
+
+/**
+ * @param {SliceHero} hero
+ * @param {number} dtSeconds
+ * @returns {SliceHero}
+ */
+function tickHero(hero, dtSeconds) {
+  if (hero.invuln <= 0 && hero.swordLeft <= 0 && hero.swordWait <= 0) return hero;
+  const invuln = Math.max(0, hero.invuln - dtSeconds);
+  const swordLeft = Math.max(0, hero.swordLeft - dtSeconds);
+  const swordWait = Math.max(0, hero.swordWait - dtSeconds);
+  if (invuln === hero.invuln && swordLeft === hero.swordLeft && swordWait === hero.swordWait) return hero;
+  return { ...hero, invuln, swordLeft, swordWait };
+}

@@ -1,0 +1,197 @@
+import { useMemo, useRef, useState } from 'react';
+import { Text, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+
+import { stickVector } from '../../../game/input.js';
+import { colors, styles } from '../styles.js';
+
+const PAD = 132;
+const RADIUS = PAD / 2;
+const BUTTON = 64;
+const KNOB = 28;
+const KNOB_LIMIT = RADIUS - KNOB / 2;
+
+/**
+ * One analog pad, plus A and B as their own gesture handlers.
+ * The React Native responder system allows only one responder, so the old
+ * onStartShouldSetResponder pad kept a second finger on A from starting.
+ * These handlers are marked simultaneous so the sword can swing while the
+ * pad is held. B opens a chest or a sign on press, and a campfire fills while B is held.
+ * @param {{
+ *   onMove: (vector: { x: number, y: number }) => void,
+ *   onAttack: () => void,
+ *   onInteract: () => void,
+ *   onInteractHeld: (held: boolean) => void,
+ * }} props
+ */
+export function SliceControls({ onMove, onAttack, onInteract, onInteractHeld }) {
+  const [knob, setKnob] = useState({ x: 0, y: 0 });
+  const [held, setHeld] = useState(false);
+  const onMoveRef = useRef(onMove);
+  const onAttackRef = useRef(onAttack);
+  const onInteractRef = useRef(onInteract);
+  const onInteractHeldRef = useRef(onInteractHeld);
+  onMoveRef.current = onMove;
+  onAttackRef.current = onAttack;
+  onInteractRef.current = onInteract;
+  onInteractHeldRef.current = onInteractHeld;
+
+  const aimRef = useRef(/** @type {(x: number, y: number) => void} */ (() => {}));
+  const releaseRef = useRef(() => {});
+  aimRef.current = (x, y) => {
+    const dx = x - RADIUS;
+    const dy = y - RADIUS;
+    setHeld(true);
+    setKnob(clampKnob(dx, dy));
+    onMoveRef.current(stickVector(dx, dy, RADIUS));
+  };
+  releaseRef.current = () => {
+    setHeld(false);
+    setKnob({ x: 0, y: 0 });
+    onMoveRef.current({ x: 0, y: 0 });
+  };
+
+  const pad = useMemo(
+    () =>
+      Gesture.Pan()
+        .runOnJS(true)
+        .minDistance(0)
+        .maxPointers(1)
+        .onBegin((event) => aimRef.current(event.x, event.y))
+        .onUpdate((event) => aimRef.current(event.x, event.y))
+        .onFinalize(() => releaseRef.current()),
+    [],
+  );
+
+  return (
+    <View
+      style={{
+        width: '100%',
+        paddingHorizontal: 16,
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'flex-end',
+      }}>
+      <GestureDetector gesture={pad}>
+        <View
+          accessibilityRole="button"
+          accessibilityLabel="Move"
+          collapsable={false}
+          style={{
+            width: PAD,
+            height: PAD,
+            borderRadius: 28,
+            backgroundColor: held ? colors.selected : colors.button,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}>
+          <View
+            pointerEvents="none"
+            style={{ position: 'absolute', width: 8, height: PAD - 36, borderRadius: 4, backgroundColor: '#141311' }}
+          />
+          <View
+            pointerEvents="none"
+            style={{ position: 'absolute', width: PAD - 36, height: 8, borderRadius: 4, backgroundColor: '#141311' }}
+          />
+          <View
+            pointerEvents="none"
+            style={{
+              width: KNOB,
+              height: KNOB,
+              borderRadius: KNOB / 2,
+              backgroundColor: colors.text,
+              transform: [{ translateX: knob.x }, { translateY: knob.y }],
+            }}
+          />
+        </View>
+      </GestureDetector>
+      <View style={{ width: BUTTON + 52, height: BUTTON + 52 }}>
+        <ActionButton
+          label="A"
+          style={{ position: 'absolute', top: 0, right: 0 }}
+          simultaneousWith={pad}
+          onPress={() => onAttackRef.current()}
+        />
+        <ActionButton
+          label="B"
+          style={{ position: 'absolute', left: 0, bottom: 0 }}
+          simultaneousWith={pad}
+          onPress={() => onInteractRef.current()}
+          onRelease={() => onInteractHeldRef.current(false)}
+          onHold={() => onInteractHeldRef.current(true)}
+        />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * @param {{
+ *   label: string,
+ *   style: object,
+ *   onPress: () => void,
+ *   onHold?: () => void,
+ *   onRelease?: () => void,
+ *   simultaneousWith: ReturnType<typeof Gesture.Pan>,
+ * }} props
+ */
+function ActionButton({ label, style, onPress, onHold, onRelease, simultaneousWith }) {
+  const [down, setDown] = useState(false);
+  const onPressRef = useRef(onPress);
+  const onHoldRef = useRef(onHold);
+  const onReleaseRef = useRef(onRelease);
+  onPressRef.current = onPress;
+  onHoldRef.current = onHold;
+  onReleaseRef.current = onRelease;
+  const gesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .runOnJS(true)
+        .minDistance(0)
+        .maxPointers(1)
+        .simultaneousWithExternalGesture(simultaneousWith)
+        .onBegin(() => {
+          setDown(true);
+          onPressRef.current();
+          onHoldRef.current?.();
+        })
+        .onFinalize(() => {
+          setDown(false);
+          onReleaseRef.current?.();
+        }),
+    [simultaneousWith],
+  );
+  return (
+    <GestureDetector gesture={gesture}>
+      <View
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        collapsable={false}
+        style={[
+          style,
+          {
+            width: BUTTON,
+            height: BUTTON,
+            borderRadius: BUTTON / 2,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: down ? colors.selected : colors.button,
+          },
+        ]}>
+        <Text style={styles.buttonText}>{label}</Text>
+      </View>
+    </GestureDetector>
+  );
+}
+
+/**
+ * Keep the knob inside the pad, on the touch itself.
+ * @param {number} dx
+ * @param {number} dy
+ */
+function clampKnob(dx, dy) {
+  const dist = Math.hypot(dx, dy);
+  if (dist <= KNOB_LIMIT || dist === 0) return { x: dx, y: dy };
+  const scale = KNOB_LIMIT / dist;
+  return { x: dx * scale, y: dy * scale };
+}

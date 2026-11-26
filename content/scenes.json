@@ -1,0 +1,213 @@
+{
+  "epilogue_brief": {
+    "victory": [
+      {
+        "text": "Daylight hits the gate. You are still standing.",
+        "choices": [
+          { "label": "Step through", "outcome": "safe" },
+          { "label": "Look back", "outcome": "safe", "result": "The crypt is only a door now." }
+        ]
+      },
+      {
+        "text": "The crypt smell thins out behind you.",
+        "choices": [
+          { "label": "Keep walking", "outcome": "safe" },
+          { "label": "Count the party", "outcome": "safe", "result": "Everyone answers." }
+        ]
+      },
+      {
+        "text": "What you carried out is still yours.",
+        "choices": [
+          { "label": "Walk on", "outcome": "safe" }
+        ]
+      },
+      {
+        "text": "The road takes you, and the gate stays shut.",
+        "choices": [
+          { "label": "Continue", "outcome": "safe" }
+        ]
+      }
+    ],
+    "pyrrhic": [
+      {
+        "text": "Daylight hits the gate. You are the one who crawls through.",
+        "choices": [
+          { "label": "Drag yourself out", "outcome": "safe" },
+          { "label": "Look back", "outcome": "safe", "result": "The dark does not give anything back." }
+        ]
+      },
+      {
+        "text": "The crypt keeps something of yours.",
+        "choices": [
+          { "label": "Leave it", "outcome": "safe" },
+          { "label": "Check the wound", "outcome": "safe", "result": "It will not close here." }
+        ]
+      },
+      {
+        "text": "You do not look back. You cannot spare it.",
+        "choices": [
+          { "label": "Walk on", "outcome": "safe" }
+        ]
+      },
+      {
+        "text": "The road takes what is left of you.",
+        "choices": [
+          { "label": "Continue", "outcome": "safe" }
+        ]
+      }
+    ],
+    "neutral": [
+      {
+        "text": "Daylight hits the gate. You lean on the stone.",
+        "choices": [
+          { "label": "Step through", "outcome": "safe" },
+          { "label": "Look back", "outcome": "safe", "result": "The crypt is finished with you." }
+        ]
+      },
+      {
+        "text": "The worst of the bleeding is behind you. Not all of it.",
+        "choices": [
+          { "label": "Bind it", "outcome": "safe", "result": "It holds, for now." },
+          { "label": "Keep walking", "outcome": "safe" }
+        ]
+      },
+      {
+        "text": "You will mend. Not today.",
+        "choices": [
+          { "label": "Walk on", "outcome": "safe" }
+        ]
+      },
+      {
+        "text": "The road takes you, slower than you meant.",
+        "choices": [
+          { "label": "Continue", "outcome": "safe" }
+        ]
+      }
+    ]
+  },
+  "road_beyond": {
+    "victory": [
+      {
+        "text": "The gate is a bright cut in the hill.",
+        "choices": [
+          { "label": "Take the road", "outcome": "safe" },
+          { "label": "Look back", "outcome": "safe", "result": "The graves stay where they are." }
+        ]
+      },
+      {
+        "text": "You leave the crypt behind at a walking pace.",
+        "choices": [
+          { "label": "Keep on", "outcome": "safe" },
+          { "label": "Check your pack", "outcome": "safe", "result": "What you carried out is still there." }
+        ]
+      },
+      {
+        "text": "The cold stays in the cloth, then goes.",
+        "choices": [
+          { "label": "Walk on", "outcome": "safe" }
+        ]
+      },
+      {
+        "text": "No one on the road is hunting you.",
+        "choices": [
+          { "label": "Nod to the quiet", "outcome": "safe" },
+          { "label": "Keep your eyes up", "outcome": "safe", "result": "The day is only a day." }
+        ]
+      },
+      {
+        "text": "Ahead, the afternoon is ordinary. That is enough.",
+        "choices": [
+          { "label": "Walk on", "outcome": "safe" }
+        ]
+      },
+      {
+        "text": "You take the road, and you are whole enough to mean it.",
+        "choices": [
+          { "label": "Continue", "outcome": "safe" }
+        ]
+      }
+    ],
+    "pyrrhic": [
+      {
+        "text": "The gate is a bright cut you barely make.",
+        "choices": [
+          { "label": "Take the road", "outcome": "safe" },
+          { "label": "Look back", "outcome": "safe", "result": "What the crypt kept, it keeps." }
+        ]
+      },
+      {
+        "text": "The road takes your weight, and not much else.",
+        "choices": [
+          { "label": "Keep on", "outcome": "safe" },
+          { "label": "Bind the wound", "outcome": "safe", "result": "The cloth sticks. You keep moving." }
+        ]
+      },
+      {
+        "text": "You count what you still have. It is not much.",
+        "choices": [
+          { "label": "Walk on", "outcome": "safe" }
+        ]
+      },
+      {
+        "text": "No one on the road asks. You would not answer.",
+        "choices": [
+          { "label": "Keep your head down", "outcome": "safe" },
+          { "label": "Watch the ditch", "outcome": "safe", "result": "Nothing follows. You are already spent." }
+        ]
+      },
+      {
+        "text": "The day goes on without needing you to be well.",
+        "choices": [
+          { "label": "Walk on", "outcome": "safe" }
+        ]
+      },
+      {
+        "text": "You take the road because stopping would finish you.",
+        "choices": [
+          { "label": "Continue", "outcome": "safe" }
+        ]
+      }
+    ],
+    "neutral": [
+      {
+        "text": "The gate opens onto a pale road.",
+        "choices": [
+          { "label": "Take the road", "outcome": "safe" },
+          { "label": "Look back", "outcome": "safe", "result": "The hill closes behind you." }
+        ]
+      },
+      {
+        "text": "You walk it slower than you meant to.",
+        "choices": [
+          { "label": "Keep on", "outcome": "safe" },
+          { "label": "Check the hurt", "outcome": "safe", "result": "It is a limp, not a fall." }
+        ]
+      },
+      {
+        "text": "Some of what you carried is gone. Enough remains.",
+        "choices": [
+          { "label": "Walk on", "outcome": "safe" }
+        ]
+      },
+      {
+        "text": "The road is empty, which is a kindness.",
+        "choices": [
+          { "label": "Take the quiet", "outcome": "safe" },
+          { "label": "Keep your eyes up", "outcome": "safe", "result": "Nothing comes over the rise." }
+        ]
+      },
+      {
+        "text": "The day is long. You are still in it.",
+        "choices": [
+          { "label": "Walk on", "outcome": "safe" }
+        ]
+      },
+      {
+        "text": "You take the road, and the crypt does not follow.",
+        "choices": [
+          { "label": "Continue", "outcome": "safe" }
+        ]
+      }
+    ]
+  }
+}

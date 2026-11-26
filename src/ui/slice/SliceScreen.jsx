@@ -1,0 +1,835 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, PixelRatio, Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import * as Haptics from 'expo-haptics';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
+
+import { ART_CREDIT } from '../../../content/art.js';
+import { DEV_TIME_SCALE } from '../../../content/config.js';
+import { palette } from '../../../content/palette.js';
+import { roomByName } from '../../../content/rooms.js';
+import { ARCHIVIST_FRAME_SECONDS } from '../../../game/enemies.js';
+import { LIGHT_RADIUS_TILES, placeDecor, tierFor } from '../../../game/tension.js';
+import { nextSliceBeat, sliceBeatById } from '../../../content/sliceBeats.js';
+import { COLS, ROWS, TILE, playfieldScale } from '../../../game/constants.js';
+import { normalize } from '../../../game/input.js';
+import { CAMPFIRE_SECONDS, FADE_SECONDS, ROOM_FADE_SECONDS, createWorld, stepWorld } from '../../../game/sliceWorld.js';
+import { MAX_HP } from '../../../game/sliceHero.js';
+import { advance, createClock } from '../../../game/loop.js';
+import { createRunState, recordBeat } from '../../../engine/director.js';
+import { formatClock, roundMinutes } from '../format.js';
+import { saveRun } from '../logs.js';
+import { styles } from '../styles.js';
+import { useActiveClock } from '../useActiveClock.js';
+import { SliceControls } from './Controls.jsx';
+import { RoomLayer } from './RoomLayer.jsx';
+import { TileImage, archivistSprite, heroSprite, monkSprite, spriteSource, wardenSprite } from './sprites.jsx';
+
+const KEY_TO_DIR = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+};
+
+/** 8 frames a second. The walk timer uses fixed step time, so pause freezes it. */
+const WALK_FRAME_SECONDS = 0.125;
+
+/** 4 frames a second. The monk is slow. His timer is the time he has been walking. */
+const MONK_FRAME_SECONDS = 0.25;
+
+/** 3 frames a second. Breathing only advances while the Warden is idle. */
+const WARDEN_FRAME_SECONDS = 1 / 3;
+
+/** 4 frames a second. The campfire timer uses fixed step time, so pause freezes it. */
+const FIRE_FRAME_SECONDS = 0.25;
+
+const DARKNESS = {
+  2: require('../../../assets/slice/darkness/tier2.png'),
+  3: require('../../../assets/slice/darkness/tier3.png'),
+};
+
+const SWORD_TURN = {
+  up: '0deg',
+  right: '90deg',
+  down: '180deg',
+  left: '-90deg',
+};
+
+/**
+ * Analog pad, sword, hearts, and a run the director schedules.
+ * @param {{ budget: number, onText: () => void, onFinish: (log: object) => void }} props
+ */
+export function SliceScreen({ budget, onText, onFinish }) {
+  const { width } = useWindowDimensions();
+  const pixelRatio = PixelRatio.get();
+  const scale = playfieldScale(Math.round(width * pixelRatio));
+  const tilePoints = (TILE * scale) / pixelRatio;
+  const fieldWidth = tilePoints * COLS;
+  const fieldHeight = tilePoints * ROWS;
+
+  const session = useRef(
+    /** @type {{ seed: number, startedAt: string, beat: import('../../../content/sliceBeats.js').SliceBeat } | null} */ (
+      null
+    ),
+  );
+  if (!session.current) {
+    const seed = Math.floor(Math.random() * 0x100000000) >>> 0;
+    const startedAt = new Date().toISOString();
+    const opening = nextSliceBeat(createRunState(budget, seed));
+    if (!opening) throw new Error('The slice library has no opening beat');
+    const beat = sliceBeatById(opening.id);
+    if (!beat) throw new Error(`Missing slice beat ${opening.id}`);
+    session.current = { seed, startedAt, beat };
+  }
+  const opened = session.current;
+
+  const [world, setWorld] = useState(() => createWorld({ roomName: opened.beat.room }));
+  const [hurtOn, setHurtOn] = useState(false);
+  const active = useActiveClock();
+  const worldRef = useRef(world);
+  const runRef = useRef(createRunState(budget, opened.seed));
+  const beatRef = useRef(opened.beat);
+  const entriesRef = useRef(/** @type {object[]} */ ([]));
+  const markRef = useRef({ active: 0, paused: 0 });
+  const wrapUsedRef = useRef(false);
+  const doneRef = useRef(false);
+  const loopRef = useRef(/** @type {import('../../../game/loop.js').Clock | null} */ (null));
+  const onFinishRef = useRef(onFinish);
+  const snapshotRef = useRef(active.snapshot);
+  onFinishRef.current = onFinish;
+  snapshotRef.current = active.snapshot;
+  const moveRef = useRef(/** @type {{ x: number, y: number } | null} */ ({ x: 0, y: 0 }));
+  const walkRef = useRef(0);
+  const walkFrameRef = useRef(0);
+  const [walkFrame, setWalkFrame] = useState(0);
+  const fireRef = useRef(0);
+  const fireFrameRef = useRef(0);
+  const [fireFrame, setFireFrame] = useState(0);
+  const attackRef = useRef(false);
+  const potionRef = useRef(false);
+  const tensionRef = useRef({ roomName: '', index: 0, tier: /** @type {0 | 1 | 2 | 3} */ (0) });
+  const interactRef = useRef(false);
+  const interactHeldRef = useRef(false);
+  const dismissRef = useRef(false);
+  const pausedRef = useRef(false);
+  const appActiveRef = useRef(AppState.currentState === 'active');
+  const orderRef = useRef(/** @type {string[]} */ ([]));
+  const hurtLeft = useRef(0);
+  const hurtShown = useRef(false);
+  const shake = useSharedValue(0);
+  const playfieldStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: shake.value * 2 }, { translateY: shake.value * -1 }],
+  }));
+
+  const setMove = useCallback((vector) => {
+    moveRef.current = vector;
+  }, []);
+
+  const setSlicePaused = useCallback(
+    (value) => {
+      pausedRef.current = value;
+      active.setPaused(value);
+    },
+    [active.setPaused],
+  );
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      appActiveRef.current = next === 'active';
+    });
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    const clock = createClock();
+    loopRef.current = clock;
+    let raf = 0;
+
+    const takeBeat = () => {
+      const snap = snapshotRef.current();
+      const beat = beatRef.current;
+      const actualMinutes = roundMinutes(Math.max(0, snap.activeMinutes - markRef.current.active));
+      const pausedMinutes = roundMinutes(Math.max(0, snap.pausedMinutes - markRef.current.paused));
+      runRef.current = recordBeat(runRef.current, beat, actualMinutes, pausedMinutes);
+      entriesRef.current.push({
+        id: beat.id,
+        type: beat.type,
+        phase: beat.phase[0] ?? '',
+        typicalMinutes: beat.typicalMinutes,
+        actualMinutes,
+        pausedMinutes,
+        room: beat.room,
+        tier: tensionRef.current.tier,
+      });
+      markRef.current = { active: snap.activeMinutes, paused: snap.pausedMinutes };
+      return snap;
+    };
+
+    const publish = (snap) => {
+      if (doneRef.current) return;
+      doneRef.current = true;
+      pausedRef.current = true;
+      const frames = clock.frames;
+      const slow = clock.slowFrames;
+      const log = {
+        version: 1,
+        startedAt: opened.startedAt,
+        seed: opened.seed,
+        budgetMinutes: budget,
+        devTimeScale: DEV_TIME_SCALE,
+        invalid: DEV_TIME_SCALE !== 1,
+        activeMinutes: roundMinutes(snap.activeMinutes),
+        wallMinutes: roundMinutes(snap.wallMinutes),
+        pausedMinutes: roundMinutes(snap.pausedMinutes),
+        wrapUpUsed: wrapUsedRef.current,
+        beats: entriesRef.current.slice(),
+        paceFactorFinal: runRef.current.paceFactor,
+        deaths: worldRef.current.deaths,
+        roomsCleared: entriesRef.current.length,
+        damageTaken: worldRef.current.damageTaken ?? 0,
+        potions_found: worldRef.current.potionsFound ?? 0,
+        potions_used: worldRef.current.potionsUsed ?? 0,
+        hearts_picked_up: worldRef.current.heartsPickedUp ?? 0,
+        archivists_killed: worldRef.current.archivistsKilled ?? 0,
+        ink_hits_taken: worldRef.current.inkHitsTaken ?? 0,
+        boss_deaths: worldRef.current.bossDeaths ?? 0,
+        boss_hp_at_each_death: (worldRef.current.bossHpAtEachDeath ?? []).slice(),
+        flawless_boss:
+          (worldRef.current.bossDeaths ?? 0) === 0 &&
+          entriesRef.current.some((entry) => /** @type {{ room?: string }} */ (entry).room === 'boss'),
+        slowFramePct: frames === 0 ? 0 : Math.round((slow / frames) * 1000) / 10,
+        feedback: {
+          feltComplete: null,
+          endingCame: null,
+          pacing: null,
+          note: '',
+        },
+      };
+      saveRun(log).finally(() => onFinishRef.current(log));
+    };
+
+    const scheduleNextRoom = () => {
+      const current = worldRef.current;
+      if (doneRef.current) return false;
+      if (current.runComplete) {
+        publish(takeBeat());
+        return true;
+      }
+      if (current.phase !== 'roomOut' || current.nextRoom != null) return false;
+      const snap = takeBeat();
+      const upcoming = nextSliceBeat(runRef.current);
+      const next = upcoming ? sliceBeatById(upcoming.id) : undefined;
+      if (!next) {
+        publish(snap);
+        return true;
+      }
+      beatRef.current = next;
+      worldRef.current = { ...current, nextRoom: next.room, nextTier: tierFor(next, runRef.current) };
+      return true;
+    };
+
+    const tick = (now) => {
+      const frozen = pausedRef.current || !appActiveRef.current || doneRef.current;
+      if (frozen) {
+        clock.last = now;
+        clock.acc = 0;
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      /** @type {string[]} */
+      const events = [];
+      let changed = false;
+      advance(clock, now, (dt) => {
+        const stick = moveRef.current;
+        const walking =
+          worldRef.current.phase === 'play' &&
+          !worldRef.current.runComplete &&
+          !!stick &&
+          (stick.x !== 0 || stick.y !== 0);
+        walkRef.current = walking ? walkRef.current + dt : 0;
+        fireRef.current += dt;
+        const attack = attackRef.current;
+        const interact = interactRef.current;
+        const dismiss = dismissRef.current;
+        const usePotion = potionRef.current;
+        attackRef.current = false;
+        interactRef.current = false;
+        dismissRef.current = false;
+        potionRef.current = false;
+        const result = stepWorld(
+          worldRef.current,
+          {
+            move: moveRef.current,
+            attack,
+            interact,
+            interactHeld: interactHeldRef.current,
+            dismiss,
+            usePotion,
+          },
+          dt,
+        );
+        if (result.world !== worldRef.current) {
+          worldRef.current = result.world;
+          changed = true;
+        }
+        events.push(...result.events);
+      });
+      if (scheduleNextRoom()) changed = true;
+      if (changed) setWorld(worldRef.current);
+      const frame = walkRef.current > 0 ? Math.floor(walkRef.current / WALK_FRAME_SECONDS) % 4 : 0;
+      if (frame !== walkFrameRef.current) {
+        walkFrameRef.current = frame;
+        setWalkFrame(frame);
+      }
+      const nextFire = Math.floor(fireRef.current / FIRE_FRAME_SECONDS) % 2;
+      if (nextFire !== fireFrameRef.current) {
+        fireFrameRef.current = nextFire;
+        setFireFrame(nextFire);
+      }
+      if (events.includes('swing')) buzz('swing');
+      if (events.includes('potion')) buzz('potion');
+      if (events.includes('hurt')) {
+        hurtLeft.current = 2;
+        shake.value = withSequence(
+          withTiming(1, { duration: 20, easing: Easing.linear }),
+          withTiming(-1, { duration: 20, easing: Easing.linear }),
+          withTiming(0.5, { duration: 20, easing: Easing.linear }),
+          withTiming(0, { duration: 20, easing: Easing.linear }),
+        );
+        buzz('hurt');
+      }
+      const showHurt = hurtLeft.current > 0;
+      if (showHurt !== hurtShown.current) {
+        hurtShown.current = showHurt;
+        setHurtOn(showHurt);
+      }
+      if (hurtLeft.current > 0) hurtLeft.current -= 1;
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return undefined;
+    const applyKeys = (order) => {
+      let x = 0;
+      let y = 0;
+      for (const dir of order) {
+        if (dir === 'left') x -= 1;
+        else if (dir === 'right') x += 1;
+        else if (dir === 'up') y -= 1;
+        else if (dir === 'down') y += 1;
+      }
+      setMove(normalize(x, y));
+    };
+    const down = (event) => {
+      const dir = KEY_TO_DIR[event.key];
+      if (dir) {
+        event.preventDefault();
+        const order = orderRef.current.filter((item) => item !== dir).concat(dir);
+        orderRef.current = order;
+        applyKeys(order);
+        return;
+      }
+      if ((event.key === 'a' || event.key === 'A') && !event.repeat) attackRef.current = true;
+      if ((event.key === 'b' || event.key === 'B') && !event.repeat) {
+        interactRef.current = true;
+        interactHeldRef.current = true;
+      }
+    };
+    const up = (event) => {
+      if (event.key === 'b' || event.key === 'B') interactHeldRef.current = false;
+      const dir = KEY_TO_DIR[event.key];
+      if (!dir) return;
+      const order = orderRef.current.filter((item) => item !== dir);
+      orderRef.current = order;
+      applyKeys(order);
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+    };
+  }, [setMove]);
+
+  const hero = world.hero;
+  const blinking = hero.invuln > 0 && Math.floor(hero.invuln * 10) % 2 === 0;
+  const sword = swordSpot(hero);
+  const boss = world.boss;
+  const telegraph = boss?.phase === 'telegraph' && Math.floor(boss.phaseTime * 10) % 2 === 0;
+  const wardenFrame =
+    boss && boss.phase === 'idle' ? Math.floor((boss.breath ?? 0) / WARDEN_FRAME_SECONDS) % 4 : 0;
+  const wardenSource = boss ? wardenSprite(boss.facing ?? 'down', scale, wardenFrame) : null;
+  const fire = campfireCell(world.tiles);
+  const spawn = roomByName(world.roomName).spawn;
+  if (tensionRef.current.roomName !== world.roomName) {
+    tensionRef.current = {
+      roomName: world.roomName,
+      index: runRef.current.completed.length,
+      tier: tierFor(beatRef.current, runRef.current),
+    };
+  }
+  const tension = tensionRef.current;
+  const decor = useMemo(
+    () => placeDecor(roomByName(world.roomName), opened.seed, tension.index, tension.tier),
+    [world.roomName, opened.seed, tension.index, tension.tier],
+  );
+  const torchLeft = budget > 0 ? Math.max(0, (budget - active.activeMinutes) / budget) : 0;
+
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+    <SafeAreaView style={[styles.screen, { paddingHorizontal: 0, backgroundColor: palette.ui.background }]}>
+      <View style={{ width: '100%', paddingHorizontal: 16, paddingTop: 2 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <View style={{ flexDirection: 'row', gap: 2 }}>
+            {Array.from({ length: MAX_HP }, (_, index) => (
+              <TileImage
+                key={index}
+                source={spriteSource(index < hero.hp ? 'heartFull' : 'heartEmpty', scale)}
+                size={tilePoints}
+              />
+            ))}
+          </View>
+          <View
+            style={{
+              minWidth: tilePoints,
+              height: tilePoints,
+              marginLeft: 8,
+              paddingHorizontal: 2,
+              borderWidth: 1,
+              borderColor: palette.ui.muted,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 2,
+            }}>
+            {(world.potions ?? 0) > 0 ? (
+              <>
+                <TileImage source={spriteSource('loot', scale)} size={tilePoints - 2} />
+                <Text style={{ color: palette.ui.text, fontSize: 14, fontVariant: ['tabular-nums'] }}>
+                  {`x${world.potions}`}
+                </Text>
+              </>
+            ) : null}
+          </View>
+          <Text
+            numberOfLines={1}
+            style={{
+              marginLeft: 'auto',
+              color: palette.ui.text,
+              fontSize: 16,
+              lineHeight: 20,
+              fontVariant: ['tabular-nums'],
+              textAlign: 'right',
+              flexShrink: 0,
+            }}>
+            {formatClock(active.activeMinutes)}
+          </Text>
+        </View>
+        <View
+          style={{
+            height: 8,
+            marginTop: 4,
+            backgroundColor: palette.ui.muted,
+            borderRadius: 2,
+            overflow: 'hidden',
+          }}>
+          <View style={{ width: `${torchLeft * 100}%`, height: 8, backgroundColor: palette.ui.text }} />
+        </View>
+      </View>
+      <View style={{ alignItems: 'center' }}>
+        <View style={{ width: fieldWidth, height: fieldHeight, overflow: 'hidden', backgroundColor: palette.darkest }}>
+          <Animated.View style={[{ width: fieldWidth, height: fieldHeight }, playfieldStyle]}>
+          <RoomLayer
+            tiles={world.tiles}
+            scale={scale}
+            tilePoints={tilePoints}
+            entryCol={spawn.col}
+            entryRow={spawn.row}
+            entrySealed={world.sealed}
+            campfireFrame={fireFrame}
+            decor={decor}
+          />
+          {tension.tier >= 2 ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                width: tilePoints * LIGHT_RADIUS_TILES * 2,
+                height: tilePoints * LIGHT_RADIUS_TILES * 2,
+                left: snapPoints(hero.x, tilePoints, pixelRatio) + tilePoints / 2 - tilePoints * LIGHT_RADIUS_TILES,
+                top: snapPoints(hero.y, tilePoints, pixelRatio) + tilePoints / 2 - tilePoints * LIGHT_RADIUS_TILES,
+              }}>
+              <TileImage source={DARKNESS[tension.tier]} size={tilePoints * LIGHT_RADIUS_TILES * 2} />
+            </View>
+          ) : null}
+          {world.monks.map((monk) => {
+            if (!monk.alive) return null;
+            const frame = (monk.walk ?? 0) > 0 ? Math.floor((monk.walk ?? 0) / MONK_FRAME_SECONDS) % 4 : 0;
+            const source = monkSprite(monk.facing ?? 'down', scale, frame);
+            return (
+              <View
+                key={monk.id}
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: snapPoints(monk.x, tilePoints, pixelRatio),
+                  top: snapPoints(monk.y, tilePoints, pixelRatio),
+                }}>
+                <TileImage source={source} size={tilePoints} />
+                {monk.flash > 0 ? (
+                  <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0 }}>
+                    <TileImage source={source} size={tilePoints} tint="#ffffff" />
+                  </View>
+                ) : null}
+            </View>
+          );
+          })}
+          {(world.archivists ?? []).map((archivist) => {
+            if (!archivist.alive) return null;
+            const winding = archivist.phase === 'telegraph';
+            const frame =
+              winding || (archivist.walk ?? 0) <= 0
+                ? 0
+                : Math.floor((archivist.walk ?? 0) / ARCHIVIST_FRAME_SECONDS) % 4;
+            const source = archivistSprite(archivist.facing ?? 'down', scale, frame);
+            const flash = archivist.flash > 0 || winding;
+            return (
+              <View
+                key={`archivist-${archivist.id}`}
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: snapPoints(archivist.x, tilePoints, pixelRatio),
+                  top: snapPoints(archivist.y, tilePoints, pixelRatio),
+                }}>
+                <TileImage source={source} size={tilePoints} />
+                {flash ? (
+                  <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0 }}>
+                    <TileImage source={source} size={tilePoints} tint="#ffffff" />
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
+          {boss?.alive ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: snapPoints(boss.x, tilePoints, pixelRatio),
+                top: snapPoints(boss.y, tilePoints, pixelRatio),
+              }}>
+              <TileImage source={wardenSource} size={tilePoints} />
+              {boss.flash > 0 || telegraph ? (
+                <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0 }}>
+                  <TileImage source={wardenSource} size={tilePoints} tint="#ffffff" />
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+          {(world.pickups ?? []).map((drop, index) => (
+            <View
+              key={`${drop.x},${drop.y},${index}`}
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: snapPoints(drop.x, tilePoints, pixelRatio),
+                top: snapPoints(drop.y, tilePoints, pixelRatio),
+              }}>
+              <TileImage source={spriteSource('heartFull', scale)} size={tilePoints} />
+            </View>
+          ))}
+          {(world.inks ?? []).map((ink, index) => (
+            <View
+              key={`ink-${index}`}
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: snapPoints(ink.x, tilePoints, pixelRatio),
+                top: snapPoints(ink.y, tilePoints, pixelRatio),
+              }}>
+              <TileImage source={spriteSource('decor_projectile_ink', scale)} size={tilePoints} />
+            </View>
+          ))}
+          {world.shot ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: snapPoints(world.shot.x, tilePoints, pixelRatio),
+                top: snapPoints(world.shot.y, tilePoints, pixelRatio),
+              }}>
+              <TileImage source={spriteSource('shot', scale)} size={tilePoints} />
+            </View>
+          ) : null}
+          {fire && world.campfireHold > 0 ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: fire.col * tilePoints,
+                top: fire.row * tilePoints - 6,
+                width: tilePoints,
+                height: 4,
+                backgroundColor: palette.ui.button,
+              }}>
+              <View
+                style={{
+                  width: tilePoints * Math.min(1, world.campfireHold / CAMPFIRE_SECONDS),
+                  height: 4,
+                  backgroundColor: palette.ui.text,
+                }}
+              />
+            </View>
+          ) : null}
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              left: snapPoints(hero.x, tilePoints, pixelRatio),
+              top: snapPoints(hero.y, tilePoints, pixelRatio),
+              opacity: blinking ? 0.25 : 1,
+            }}>
+            <TileImage source={heroSprite(hero.facing, scale, walkFrame)} size={tilePoints} />
+          </View>
+          {hero.swordLeft > 0 ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: snapPoints(sword.x, tilePoints, pixelRatio),
+                top: snapPoints(sword.y, tilePoints, pixelRatio),
+                transform: [{ rotate: SWORD_TURN[hero.swordFacing] ?? '0deg' }],
+              }}>
+              <TileImage source={spriteSource('sword', scale)} size={tilePoints} />
+            </View>
+          ) : null}
+          {hurtOn ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                width: fieldWidth,
+                height: fieldHeight,
+                backgroundColor: palette.hurtFlash,
+                opacity: 0.45,
+              }}
+            />
+          ) : null}
+          {world.phase === 'play' ? null : (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                width: fieldWidth,
+                height: fieldHeight,
+                backgroundColor: palette.darkest,
+                opacity: fadeOpacity(world.phase, world.fade),
+              }}
+            />
+          )}
+          </Animated.View>
+          {world.sign ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                bottom: 0,
+                minHeight: 44,
+                justifyContent: 'center',
+                backgroundColor: palette.darkest,
+                paddingHorizontal: 8,
+              }}>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={{ color: palette.ui.text, fontSize: 14, textAlign: 'center' }}>
+                {world.sign}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      </View>
+      <View style={{ flex: 1 }} />
+      <View style={{ alignItems: 'center', gap: 6, paddingBottom: 4, width: '100%' }}>
+        <SliceControls
+          onMove={setMove}
+          onAttack={() => {
+            attackRef.current = true;
+          }}
+          onInteract={() => {
+            interactRef.current = true;
+          }}
+          onInteractHeld={(held) => {
+            interactHeldRef.current = held;
+          }}
+        />
+        <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 12, width: '100%' }}>
+          <HudButton
+            label="Inventory"
+            disabled={(world.potions ?? 0) < 1}
+            fill
+            icon={(world.potions ?? 0) > 0 ? spriteSource('loot', scale) : undefined}
+            count={(world.potions ?? 0) > 0 ? world.potions : undefined}
+            onPress={() => {
+              potionRef.current = true;
+            }}
+          />
+          <HudButton
+            label="Wrap it up"
+            fill
+            onPress={() => {
+              if (wrapUsedRef.current) return;
+              wrapUsedRef.current = true;
+              runRef.current = { ...runRef.current, forceFinale: true };
+            }}
+          />
+          <HudButton label="Pause" fill onPress={() => setSlicePaused(true)} />
+        </View>
+        <Text style={[styles.credit, { color: palette.ui.muted }]}>{ART_CREDIT}</Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onText}
+          style={({ pressed }) => [
+            styles.button,
+            { backgroundColor: pressed ? palette.ui.buttonPressed : palette.ui.button, minHeight: 44 },
+          ]}>
+          <Text style={[styles.buttonText, { color: palette.ui.text }]}>Text game</Text>
+        </Pressable>
+      </View>
+      {world.sign ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss"
+          onPress={() => {
+            dismissRef.current = true;
+          }}
+          style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}
+        />
+      ) : null}
+      {active.paused && !world.runComplete ? (
+        <View style={overlayStyle}>
+          <HudButton label="Resume" onPress={() => setSlicePaused(false)} />
+          <HudButton label="Quit" onPress={onText} />
+        </View>
+      ) : null}
+    </SafeAreaView>
+    </GestureHandlerRootView>
+  );
+}
+
+/**
+ * Death fades over 350ms. A room change fades over 150ms.
+ * @param {string} phase
+ * @param {number} fade
+ */
+function fadeOpacity(phase, fade) {
+  const limit = phase === 'roomOut' || phase === 'roomIn' ? ROOM_FADE_SECONDS : FADE_SECONDS;
+  if (phase === 'fadeOut' || phase === 'roomOut') return fade / limit;
+  return 1 - fade / limit;
+}
+
+/**
+ * @param {'swing' | 'hurt' | 'potion'} kind
+ */
+function buzz(kind) {
+  const style =
+    kind === 'hurt'
+      ? Haptics.ImpactFeedbackStyle.Heavy
+      : kind === 'potion'
+        ? Haptics.ImpactFeedbackStyle.Light
+        : Haptics.ImpactFeedbackStyle.Medium;
+  Promise.resolve(Haptics.impactAsync(style)).catch(() => {});
+}
+
+/**
+ * The sword tile points up. Park it one tile ahead of the hero and rotate it.
+ * @param {{ x: number, y: number, swordFacing: string }} hero
+ */
+function swordSpot(hero) {
+  const reach = (TILE * 3) / 4;
+  if (hero.swordFacing === 'right') return { x: hero.x + reach, y: hero.y };
+  if (hero.swordFacing === 'left') return { x: hero.x - reach, y: hero.y };
+  if (hero.swordFacing === 'down') return { x: hero.x, y: hero.y + reach };
+  return { x: hero.x, y: hero.y - reach };
+}
+
+/**
+ * @param {number} gamePx
+ * @param {number} tilePoints
+ * @param {number} pixelRatio
+ */
+function snapPoints(gamePx, tilePoints, pixelRatio) {
+  const points = (gamePx / TILE) * tilePoints;
+  return Math.round(points * pixelRatio) / pixelRatio;
+}
+
+const overlayStyle = {
+  position: 'absolute',
+  left: 0,
+  top: 0,
+  right: 0,
+  bottom: 0,
+  backgroundColor: 'rgba(22, 19, 15, 0.92)',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 12,
+};
+
+/**
+ * @param {{ label: string, onPress?: () => void, disabled?: boolean, fill?: boolean, icon?: number, count?: number }} props
+ */
+function HudButton({ label, onPress, disabled, fill, icon, count }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flex: fill ? 1 : undefined,
+        minHeight: 44,
+        minWidth: fill ? 0 : 160,
+        paddingHorizontal: 10,
+        borderRadius: 12,
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: disabled ? 0.4 : 1,
+        backgroundColor: pressed && !disabled ? palette.ui.buttonPressed : palette.ui.button,
+      })}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+        {icon ? <TileImage source={icon} size={24} /> : null}
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          style={{ color: palette.ui.text, fontSize: 15, fontWeight: '600', textAlign: 'center' }}>
+          {count != null ? `x${count}` : label}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+/**
+ * @param {string[][]} tiles
+ * @returns {{ col: number, row: number } | null}
+ */
+function campfireCell(tiles) {
+  for (let row = 0; row < tiles.length; row += 1) {
+    const col = tiles[row].indexOf('campfire');
+    if (col >= 0) return { col, row };
+  }
+  return null;
+}
