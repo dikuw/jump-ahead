@@ -59,7 +59,7 @@ export const HEART_DROP_SECONDS = 8;
  * @typedef {import('./enemies.js').Shot} Shot
  * @typedef {import('../content/rooms.js').Cell} Cell
  * @typedef {'play' | 'fadeOut' | 'fadeIn' | 'roomOut' | 'roomIn'} Phase
- * @typedef {'swing' | 'hurt' | 'potion'} WorldEvent
+ * @typedef {'swing' | 'hurt' | 'potion' | { type: 'sword_swing' } | { type: 'enemy_died', kind: 'monk' | 'archivist' | 'warden' } | { type: 'hero_hurt' } | { type: 'heart_pickup' } | { type: 'door_open' } | { type: 'potion_pickup' } | { type: 'potion_drink' }} WorldEvent
  * @typedef {{ x: number, y: number, age: number }} HeartPickup
  * @typedef {{
  *   hero: SliceHero,
@@ -316,7 +316,7 @@ function facedCell(hero) {
  * @param {Monk[]} monks
  * @param {Boss | null} boss
  * @param {Archivist[]} archivists
- * @returns {{ sealed: boolean, tiles: string[][], entering: boolean, runComplete: boolean } | null}
+ * @returns {{ sealed: boolean, tiles: string[][], entering: boolean, runComplete: boolean, opened: boolean } | null}
  */
 function applyRoom(world, hero, monks, boss, archivists) {
   if (!world.roomName) return null;
@@ -335,7 +335,7 @@ function applyRoom(world, hero, monks, boss, archivists) {
       : resolveTiles(template, { sealed, doorOpen, chestOpen });
   const onDoor = doorOpen && hero.hp > 0 && overlapsCell(hero, template.door);
   const runComplete = onDoor && world.roomName === 'exit';
-  return { sealed, tiles, entering: onDoor && !runComplete, runComplete };
+  return { sealed, tiles, entering: onDoor && !runComplete, runComplete, opened: doorOpen && !wasOpen };
 }
 
 /**
@@ -400,6 +400,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
     potionsUsed += 1;
     hero = { ...hero, hp: Math.min(MAX_HP, hero.hp + POTION_HEAL) };
     events.push('potion');
+    events.push({ type: 'potion_drink' });
   }
   if (input.attack && hero.swordWait <= 0 && hero.hp > 0) {
     hero = {
@@ -410,6 +411,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
       swordHit: false,
     };
     events.push('swing');
+    events.push({ type: 'sword_swing' });
   }
   hero = stepSliceHero(hero, input.move, dtSeconds, tiles);
   let monks = world.monks.map((monk) => stepMonk(monk, hero, dtSeconds, tiles));
@@ -461,6 +463,10 @@ function stepPlay(world, input, dtSeconds, tiles) {
     if (struck) hero = { ...hero, swordHit: true };
   }
 
+  events.push(...diedEvents(world.monks, monks, 'monk'));
+  events.push(...diedEvents(world.archivists ?? NO_ARCHIVISTS, archivists, 'archivist'));
+  if (world.boss?.alive && boss && !boss.alive) events.push({ type: 'enemy_died', kind: 'warden' });
+
   const born = [
     ...heartDrops(world.monks, monks, world.rng),
     ...heartDrops(world.archivists ?? NO_ARCHIVISTS, archivists, world.rng),
@@ -480,7 +486,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
       const hp = hero.hp - 1;
       const knocked = knockback(hero.x, hero.y, awayFacing(from, hero), tiles);
       hero = { ...hero, ...knocked, hp, invuln: HURT_INVULN };
-      events.push('hurt');
+      noteHurt(events);
       if (hp <= 0) {
         return {
           world: finish(
@@ -506,7 +512,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
       const hp = hero.hp - 1;
       const knocked = knockback(hero.x, hero.y, awayFacing(from, hero), tiles);
       hero = { ...hero, ...knocked, hp, invuln: HURT_INVULN };
-      events.push('hurt');
+      noteHurt(events);
       if (hp <= 0) {
         return {
           world: finish(
@@ -542,7 +548,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
       const knocked = knockback(hero.x, hero.y, awayFacing(ink, hero), tiles);
       hero = { ...hero, ...knocked, hp, invuln: HURT_INVULN };
       inkHitsTaken += 1;
-      events.push('hurt');
+      noteHurt(events);
       if (hp <= 0) {
         return {
           world: finish(
@@ -573,7 +579,9 @@ function stepPlay(world, input, dtSeconds, tiles) {
   const collected = takeHearts(pickups, hero, dtSeconds);
   pickups = collected.pickups;
   if (collected.gained > 0) hero = { ...hero, hp: collected.hp };
+  for (let index = 0; index < collected.gained; index += 1) events.push({ type: 'heart_pickup' });
   const heartsPickedUp = (world.heartsPickedUp ?? 0) + collected.gained;
+  const potionsBeforeChest = potions;
   const used = interact(
     { ...world, potions, potionsFound: world.potionsFound ?? 0 },
     hero,
@@ -585,10 +593,12 @@ function stepPlay(world, input, dtSeconds, tiles) {
   potions = used.potions;
   const potionsFound = used.potionsFound;
   const lootTaken = used.lootTaken;
+  if (potions > potionsBeforeChest) events.push({ type: 'potion_pickup' });
   const sign = input.dismiss ? null : used.sign;
   const campfireHold = used.campfireHold;
   const wrapUp = world.wrapUp || input.wrap === true;
   const room = applyRoom({ ...world, lootTaken }, hero, monks, boss, archivists);
+  if (room?.opened) events.push({ type: 'door_open' });
   const carried = {
     potions,
     potionsFound,
@@ -729,6 +739,23 @@ function finish(world, hero, monks, boss, shot, input, phase, events) {
 }
 
 /**
+ * One event per enemy whose HP just hit 0. Two deaths in one step make two events.
+ * @param {{ alive: boolean }[]} before
+ * @param {{ alive: boolean }[]} after
+ * @param {'monk' | 'archivist' | 'warden'} kind
+ * @returns {{ type: 'enemy_died', kind: 'monk' | 'archivist' | 'warden' }[]}
+ */
+function diedEvents(before, after, kind) {
+  /** @type {{ type: 'enemy_died', kind: 'monk' | 'archivist' | 'warden' }[]} */
+  const sounds = [];
+  for (let index = 0; index < after.length; index += 1) {
+    const next = after[index];
+    if (before[index]?.alive && next && !next.alive) sounds.push({ type: 'enemy_died', kind });
+  }
+  return sounds;
+}
+
+/**
  * @param {{ alive: boolean }[]} before
  * @param {{ alive: boolean }[]} after
  * @returns {number}
@@ -740,6 +767,15 @@ function deathsBetween(before, after) {
     if (before[index]?.alive && next && !next.alive) count += 1;
   }
   return count;
+}
+
+/**
+ * The heart is already gone. The sound event rides along with the old hurt flag.
+ * @param {WorldEvent[]} events
+ */
+function noteHurt(events) {
+  events.push('hurt');
+  events.push({ type: 'hero_hurt' });
 }
 
 /**

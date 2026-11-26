@@ -44,29 +44,6 @@ const SIDE = [
 ];
 
 /**
- * Stepped light, in tiles from the hero, brightest first.
- * Brightness is the fraction of the room color that stays.
- * The last band covers everything farther out, and it is never under 35%.
- * @type {Record<number, { within: number, brightness: number }[]>}
- */
-export const LIGHT_BANDS = {
-  2: [
-    { within: 4, brightness: 1 },
-    { within: 5.5, brightness: 0.75 },
-    { within: Infinity, brightness: 0.55 },
-  ],
-  3: [
-    { within: 3, brightness: 1 },
-    { within: 4.5, brightness: 0.7 },
-    { within: 6, brightness: 0.5 },
-    { within: Infinity, brightness: 0.35 },
-  ],
-};
-
-/** Half-width of the pre-rendered light image, in tiles. Farther than a corner of the room. */
-export const LIGHT_RADIUS_TILES = 18;
-
-/**
  * Tier for the room that is about to be played.
  * Setup and the exit are 0. The boss is always 3. Rising rooms follow how
  * much of the active-time budget is already used. Wrap-up is not an input.

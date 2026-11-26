@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ROOMS, START_TILES } from '../content/rooms.js';
+import { heroHurtAllowed, soundIdFor } from '../content/sounds.js';
 import { ART_SCALES, isSolid, nearestArtScale } from '../content/tiles.js';
 import { COLS, ROWS, TILE, playfieldScale } from './constants.js';
 import { knockback } from './combat.js';
@@ -1003,6 +1004,172 @@ test('ink hurts the hero, stops on a wall, and ignores the sword', () => {
   assert.equal(swung.world.inks.length, 1);
   assert.equal(swung.world.hero.hp, 5);
 });
+
+test('a swing emits one sword sound, and each kill emits one death sound', () => {
+  const swing = { move: { x: 0, y: 0 }, attack: true };
+  const hero = { ...createSliceHero({ col: 1, row: 1 }), facing: 'down' };
+  const missed = play(hero, [], swing);
+  assert.equal(count(missed.events, 'sword_swing'), 1);
+  const blocked = play(missed.world.hero, [], swing);
+  assert.equal(count(blocked.events, 'sword_swing'), 0);
+
+  const monk = play(
+    { ...createSliceHero({ col: 1, row: 1 }), facing: 'right' },
+    [{ ...createMonk(TILE * 2, TILE), hp: 1 }],
+    swing,
+  );
+  assert.equal(count(monk.events, 'sword_swing'), 1);
+  assert.deepEqual(deaths(monk.events), ['monk']);
+  assert.equal(soundIdFor(monk.events.find((event) => event?.type === 'enemy_died')), 'monk_death');
+
+  const room = createWorld({ roomName: 'combat_a', tier: 2, rng: () => 1 });
+  const archivist = stepWorld(
+    {
+      ...room,
+      archivists: [{ ...room.archivists[0], x: 4 * TILE, y: 3 * TILE, hp: 1 }],
+      monks: room.monks.map((item) => ({ ...item, hp: 0, alive: false })),
+      hero: { ...room.hero, x: 3 * TILE, y: 3 * TILE, facing: 'right', hp: 5, invuln: 0 },
+    },
+    swing,
+    1 / 60,
+  );
+  assert.deepEqual(deaths(archivist.events), ['archivist']);
+  assert.equal(soundIdFor(archivist.events.find((event) => event?.type === 'enemy_died')), 'archivist_death');
+
+  const bossRoom = createWorld({ roomName: 'boss' });
+  const warden = stepWorld(
+    {
+      ...bossRoom,
+      boss: { ...bossRoom.boss, x: bossRoom.hero.x + TILE, y: bossRoom.hero.y, hp: 1 },
+      hero: { ...bossRoom.hero, facing: 'right' },
+    },
+    swing,
+    1 / 60,
+  );
+  assert.equal(warden.world.boss.alive, false);
+  assert.deepEqual(deaths(warden.events), ['warden']);
+  assert.equal(soundIdFor(warden.events.find((event) => event?.type === 'enemy_died')), 'warden_death');
+});
+
+test('hurt, hearts, the door, and potions each emit one sound', () => {
+  assert.equal(heroHurtAllowed(150, 0), true);
+  assert.equal(heroHurtAllowed(149, 0), false);
+
+  const start = stepWorld(createWorld(), idle, 1 / 60);
+  assert.equal(count(start.events, 'door_open'), 0);
+
+  const fight = createWorld({ roomName: 'combat_a', tier: 0 });
+  const monk = fight.monks[0];
+  const touched = stepWorld(
+    {
+      ...fight,
+      hero: { ...fight.hero, x: monk.x, y: monk.y, hp: 4, invuln: 0 },
+    },
+    idle,
+    1 / 60,
+  );
+  assert.equal(count(touched.events, 'hero_hurt'), 1);
+  assert.equal(touched.world.hero.hp, 3);
+
+  const killed = stepWorld(
+    {
+      ...fight,
+      hero: { ...fight.hero, x: monk.x, y: monk.y, hp: 1, invuln: 0 },
+    },
+    idle,
+    1 / 60,
+  );
+  assert.equal(killed.world.phase, 'fadeOut');
+  assert.equal(count(killed.events, 'hero_hurt'), 1);
+
+  const heart = stepWorld(
+    {
+      ...fight,
+      hero: { ...fight.hero, hp: 4 },
+      pickups: [{ x: fight.hero.x, y: fight.hero.y, age: 0 }],
+    },
+    idle,
+    1 / 60,
+  );
+  assert.equal(count(heart.events, 'heart_pickup'), 1);
+  assert.equal(heart.world.hero.hp, 5);
+  const full = stepWorld(
+    {
+      ...fight,
+      hero: { ...fight.hero, hp: 5 },
+      pickups: [{ x: fight.hero.x, y: fight.hero.y, age: 0 }],
+    },
+    idle,
+    1 / 60,
+  );
+  assert.equal(count(full.events, 'heart_pickup'), 0);
+  assert.equal(full.world.pickups.length, 1);
+
+  const cleared = stepWorld(
+    { ...fight, monks: fight.monks.map((item) => ({ ...item, hp: 0, alive: false })) },
+    idle,
+    1 / 60,
+  );
+  assert.equal(cleared.world.tiles[ROOMS.combat_a.door.row][ROOMS.combat_a.door.col], 'doorOpen');
+  assert.equal(count(cleared.events, 'door_open'), 1);
+  const held = stepWorld(cleared.world, idle, 1 / 60);
+  assert.equal(count(held.events, 'door_open'), 0);
+
+  const chest = createWorld({ roomName: 'chest' });
+  const spot = ROOMS.chest.chests[0];
+  const found = stepWorld(
+    {
+      ...chest,
+      hero: { ...chest.hero, x: (spot.col - 1) * TILE, y: spot.row * TILE, facing: 'right' },
+    },
+    { ...idle, interact: true },
+    1 / 60,
+  );
+  assert.equal(found.world.potions, 1);
+  assert.equal(count(found.events, 'potion_pickup'), 1);
+  const capped = stepWorld(
+    {
+      ...chest,
+      potions: 2,
+      hero: { ...chest.hero, x: (spot.col - 1) * TILE, y: spot.row * TILE, facing: 'right' },
+    },
+    { ...idle, interact: true },
+    1 / 60,
+  );
+  assert.equal(capped.world.lootTaken, true);
+  assert.equal(capped.world.potions, 2);
+  assert.equal(count(capped.events, 'potion_pickup'), 0);
+
+  const drank = stepWorld(
+    { ...chest, potions: 1, hero: { ...chest.hero, hp: 3 } },
+    { ...idle, usePotion: true },
+    1 / 60,
+  );
+  assert.equal(drank.world.potions, 0);
+  assert.equal(drank.world.hero.hp, 5);
+  assert.equal(count(drank.events, 'potion_drink'), 1);
+  const refused = stepWorld(
+    { ...chest, potions: 1, hero: { ...chest.hero, hp: 5 } },
+    { ...idle, usePotion: true },
+    1 / 60,
+  );
+  assert.equal(refused.world.potions, 1);
+  assert.equal(count(refused.events, 'potion_drink'), 0);
+  const empty = stepWorld(
+    { ...chest, potions: 0, hero: { ...chest.hero, hp: 3 } },
+    { ...idle, usePotion: true },
+    1 / 60,
+  );
+  assert.equal(count(empty.events, 'potion_drink'), 0);
+});
+
+function count(events, type) {
+  return events.filter((event) => event?.type === type).length;
+}
+
+function deaths(events) {
+  return events.filter((event) => event?.type === 'enemy_died').map((event) => event.kind);
+}
 
 function steps(body, entry) {
   return Math.abs(body.x / TILE - entry.col) + Math.abs(body.y / TILE - entry.row);

@@ -33,10 +33,16 @@ Each room has a tier. The start and the exit are 0. A rising room is 0, 1, or 2 
 
 Decor is visual only. Tier 0 has none, tier 1 has 3, tier 2 has 6, tier 3 has 10. Bones, slime, and rubble start at tier 1. Skulls and corner cobwebs start at tier 2. Nothing sits on or beside the entry, the door, a spawn, a chest, a sign, a campfire, or a pillar. The same seed and room index put the same pieces back after a death.
 
-Tiers 2 and 3 lay a stepped light circle on the room tiles and the decor, centered on the hero. The hero, enemies, shots, pickups, and the telegraph stay at full brightness. The darkest step is 35%.
+"Next to" is the four tiles that share a side. The ink drawing that came with the tension files is the archivist's projectile.
 
-"Next to" is the four tiles that share a side. Tier 2 uses the three bands that were written for it. Frame time before and after this change was not measured on a device, and the darkness was not reduced. The ink drawing that came with the tension files is the archivist's projectile.
+## Darkness
+
+The stepped light circle was removed on purpose. The tiers, the decor, and the tier stored on each room in the run log stay. The circle is parked as an idea to come back to. The percent of frames longer than 20 ms after the removal was not measured on a device.
 
 ## Archivists
 
 The Hollow Archivist is a second enemy. Tier 0 rooms are all monks. Tier 1 replaces the marker farthest from the entry. Tier 2 replaces the two farthest, and every room keeps at least one monk. The boss room is unchanged. He has 2 hearts, walks at 1.2 tiles a second, and tries to stay between 3 and 5 tiles away. Every 3 seconds, while the hero is within 6 tiles, he flashes white for 0.4 seconds and throws one ink shot. Ink moves at 2.5 tiles a second, costs 1 heart, and stops on a wall, a pillar, or the hero. A sword hit is the same as a monk's, including the 15% heart drop. The door opens when every enemy is dead. The run log and the end screen record archivists killed and ink hits. `npm run simulate:slice` was run again with the model and the thresholds unchanged. The output matches the block above, and it still passes.
+
+## Sounds
+
+Nine effects, all played from events at volume 0.8. The swing starts with the swing, hit or miss. A death sound plays once when that enemy's hearts hit 0. A hurt sound plays when the hero loses a heart, including the hit that kills him, and a second hurt sound inside 150 ms is dropped. A heart, a potion from a chest, and a successful drink each play once. The exit door plays once when it opens. The silent switch still mutes them, and other audio keeps playing. Nothing new plays while the game is paused. Backgrounding stops whatever is still playing. There is no music and no mute button. The swing's start delay was not measured on a device.

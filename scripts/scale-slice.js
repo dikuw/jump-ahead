@@ -286,7 +286,6 @@ if (fs.existsSync(outRoot)) {
     if (
       entry === 'tiles' ||
       entry === 'decor' ||
-      entry === 'darkness' ||
       entry.startsWith('hero_') ||
       entry.startsWith('monk_walk_') ||
       entry.startsWith('warden_walk_') ||

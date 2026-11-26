@@ -10,7 +10,8 @@ import { DEV_TIME_SCALE } from '../../../content/config.js';
 import { palette } from '../../../content/palette.js';
 import { roomByName } from '../../../content/rooms.js';
 import { ARCHIVIST_FRAME_SECONDS } from '../../../game/enemies.js';
-import { LIGHT_RADIUS_TILES, placeDecor, tierFor } from '../../../game/tension.js';
+import { soundIdFor } from '../../../content/sounds.js';
+import { placeDecor, tierFor } from '../../../game/tension.js';
 import { nextSliceBeat, sliceBeatById } from '../../../content/sliceBeats.js';
 import { COLS, ROWS, TILE, playfieldScale } from '../../../game/constants.js';
 import { normalize } from '../../../game/input.js';
@@ -21,6 +22,7 @@ import { createRunState, recordBeat } from '../../../engine/director.js';
 import { formatClock, roundMinutes } from '../format.js';
 import { saveRun } from '../logs.js';
 import { styles } from '../styles.js';
+import { playSound, setSoundBackground, setSoundPaused } from '../sounds.js';
 import { useActiveClock } from '../useActiveClock.js';
 import { SliceControls } from './Controls.jsx';
 import { RoomLayer } from './RoomLayer.jsx';
@@ -44,11 +46,6 @@ const WARDEN_FRAME_SECONDS = 1 / 3;
 
 /** 4 frames a second. The campfire timer uses fixed step time, so pause freezes it. */
 const FIRE_FRAME_SECONDS = 0.25;
-
-const DARKNESS = {
-  2: require('../../../assets/slice/darkness/tier2.png'),
-  3: require('../../../assets/slice/darkness/tier3.png'),
-};
 
 const SWORD_TURN = {
   up: '0deg',
@@ -130,14 +127,17 @@ export function SliceScreen({ budget, onText, onFinish }) {
   const setSlicePaused = useCallback(
     (value) => {
       pausedRef.current = value;
+      setSoundPaused(value);
       active.setPaused(value);
     },
     [active.setPaused],
   );
 
   useEffect(() => {
+    setSoundBackground(AppState.currentState !== 'active');
     const subscription = AppState.addEventListener('change', (next) => {
       appActiveRef.current = next === 'active';
+      setSoundBackground(next !== 'active');
     });
     return () => subscription.remove();
   }, []);
@@ -287,6 +287,10 @@ export function SliceScreen({ budget, onText, onFinish }) {
       if (nextFire !== fireFrameRef.current) {
         fireFrameRef.current = nextFire;
         setFireFrame(nextFire);
+      }
+      for (const event of events) {
+        const sound = soundIdFor(event);
+        if (sound) playSound(sound);
       }
       if (events.includes('swing')) buzz('swing');
       if (events.includes('potion')) buzz('potion');
@@ -454,19 +458,6 @@ export function SliceScreen({ budget, onText, onFinish }) {
             campfireFrame={fireFrame}
             decor={decor}
           />
-          {tension.tier >= 2 ? (
-            <View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                width: tilePoints * LIGHT_RADIUS_TILES * 2,
-                height: tilePoints * LIGHT_RADIUS_TILES * 2,
-                left: snapPoints(hero.x, tilePoints, pixelRatio) + tilePoints / 2 - tilePoints * LIGHT_RADIUS_TILES,
-                top: snapPoints(hero.y, tilePoints, pixelRatio) + tilePoints / 2 - tilePoints * LIGHT_RADIUS_TILES,
-              }}>
-              <TileImage source={DARKNESS[tension.tier]} size={tilePoints * LIGHT_RADIUS_TILES * 2} />
-            </View>
-          ) : null}
           {world.monks.map((monk) => {
             if (!monk.alive) return null;
             const frame = (monk.walk ?? 0) > 0 ? Math.floor((monk.walk ?? 0) / MONK_FRAME_SECONDS) % 4 : 0;
