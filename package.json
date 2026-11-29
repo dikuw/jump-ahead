@@ -47,6 +47,7 @@
     "simulate": "node ./sim/simulate.js",
     "simulate:selftest": "node ./sim/selftest.js",
     "simulate:slice": "node ./sim/simulateSlice.js",
+    "simulate:overworld": "node ./sim/simulateOverworld.js",
     "slice:test": "node --test ./game/slice.test.js",
     "tension:test": "node --test ./game/tension.test.js",
     "slice:input": "node ./game/input.selftest.js",

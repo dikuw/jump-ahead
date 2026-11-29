@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { EndScreen } from '../ui/EndScreen.jsx';
 import { loadRuns } from '../ui/logs.js';
 import { RunScreen } from '../ui/RunScreen.jsx';
+import { OverworldScreen } from '../ui/slice/OverworldScreen.jsx';
 import { SliceScreen } from '../ui/slice/SliceScreen.jsx';
 import { SliceStart } from '../ui/slice/SliceStart.jsx';
 import { loadSliceResume } from '../ui/slice/resume.js';
@@ -19,6 +20,7 @@ export default function App() {
   const [sliceLog, setSliceLog] = useState(/** @type {object | null} */ (null));
   const [sliceChecking, setSliceChecking] = useState(true);
   const [resume, setResume] = useState(/** @type {Record<string, any> | null} */ (null));
+  const [handoff, setHandoff] = useState(/** @type {Record<string, any> | null} */ (null));
 
   const refresh = useCallback(async () => {
     const runs = await loadRuns();
@@ -59,6 +61,7 @@ export default function App() {
               setSliceLog(null);
               setSliceBudget(null);
               setResume(null);
+              setHandoff(null);
               setSliceChecking(true);
               refresh();
             }}
@@ -80,20 +83,44 @@ export default function App() {
         </View>
       );
     }
+    const dungeonResume = resume && resume.mode !== 'overworld' ? resume : null;
+    if (handoff || dungeonResume) {
+      return (
+        <View style={{ flex: 1, backgroundColor: '#141311' }}>
+          <SliceScreen
+            budget={sliceBudget}
+            resume={dungeonResume}
+            handoff={handoff}
+            onText={() => {
+              setMode('text');
+              setSliceBudget(null);
+              setResume(null);
+              setHandoff(null);
+              setSliceChecking(true);
+            }}
+            onFinish={(nextLog) => {
+              setSliceLog(nextLog);
+              refresh();
+            }}
+          />
+        </View>
+      );
+    }
     return (
       <View style={{ flex: 1, backgroundColor: '#141311' }}>
-        <SliceScreen
+        <OverworldScreen
           budget={sliceBudget}
           resume={resume}
           onText={() => {
             setMode('text');
             setSliceBudget(null);
             setResume(null);
+            setHandoff(null);
             setSliceChecking(true);
           }}
-          onFinish={(nextLog) => {
-            setSliceLog(nextLog);
-            refresh();
+          onEnter={(next) => {
+            setResume(null);
+            setHandoff(next);
           }}
         />
       </View>

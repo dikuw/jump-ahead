@@ -192,7 +192,11 @@ export function isSolid(id) {
     id === 'chest' ||
     id === 'chestOpen' ||
     id === 'sign' ||
-    id === 'campfire'
+    id === 'campfire' ||
+    id === 'ow_tree' ||
+    id === 'ow_bush' ||
+    id === 'ow_rock' ||
+    id === 'ow_water'
   );
 }
 

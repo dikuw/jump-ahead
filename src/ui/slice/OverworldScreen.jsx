@@ -1,0 +1,509 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, PixelRatio, Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import * as Haptics from 'expo-haptics';
+
+import { ART_CREDIT } from '../../../content/art.js';
+import { palette } from '../../../content/palette.js';
+import { soundIdFor } from '../../../content/sounds.js';
+import { COLS, ROWS, TILE, playfieldScale } from '../../../game/constants.js';
+import { normalize } from '../../../game/input.js';
+import { advance, createClock } from '../../../game/loop.js';
+import { beginOverworld, generateOverworld, handoffDirector, stepOverworld } from '../../../game/overworld.js';
+import { MAX_HP } from '../../../game/sliceHero.js';
+import { formatClock, roundMinutes } from '../format.js';
+import { styles } from '../styles.js';
+import { playSound, setSoundBackground, setSoundPaused } from '../sounds.js';
+import { useActiveClock } from '../useActiveClock.js';
+import { SliceControls } from './Controls.jsx';
+import { OverworldLayer } from './OverworldLayer.jsx';
+import { writeSliceResume, SLICE_RESUME_VERSION } from './resume.js';
+import { TileImage, heroSprite, spriteSource } from './sprites.jsx';
+
+const KEY_TO_DIR = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+};
+
+const WALK_FRAME_SECONDS = 0.125;
+
+const SWORD_TURN = {
+  up: '0deg',
+  right: '90deg',
+  down: '180deg',
+  left: '-90deg',
+};
+
+/**
+ * The walk before the dungeon. Same hearts, potions, pause, and clock.
+ * @param {{
+ *   budget: number,
+ *   onText: () => void,
+ *   onEnter: (handoff: object) => void,
+ *   resume?: Record<string, any> | null,
+ * }} props
+ */
+export function OverworldScreen({ budget, onText, onEnter, resume = null }) {
+  const { width } = useWindowDimensions();
+  const pixelRatio = PixelRatio.get();
+  const scale = playfieldScale(Math.round(width * pixelRatio));
+  const tilePoints = (TILE * scale) / pixelRatio;
+  const fieldWidth = tilePoints * COLS;
+  const fieldHeight = tilePoints * ROWS;
+
+  const session = useRef(
+    /** @type {{ seed: number, startedAt: string, world: import('../../../game/overworld.js').Overworld } | null} */ (
+      null
+    ),
+  );
+  if (!session.current) {
+    const seed = resume ? /** @type {number} */ (resume.seed) : (Math.floor(Math.random() * 0x100000000) >>> 0);
+    const startedAt = resume ? /** @type {string} */ (resume.startedAt) : new Date().toISOString();
+    session.current = { seed, startedAt, world: generateOverworld(seed, budget) };
+  }
+  const opened = session.current;
+  const map = opened.world;
+
+  const [state, setState] = useState(() =>
+    beginOverworld(map, resume
+      ? {
+          hp: resume.hearts,
+          potions: resume.potions,
+          potionsUsed: resume.potionsUsed,
+          screenCol: resume.screenCol,
+          screenRow: resume.screenRow,
+          x: resume.entryX,
+          y: resume.entryY,
+          facing: resume.facing,
+        }
+      : {}),
+  );
+  const active = useActiveClock(
+    resume
+      ? {
+          paused: true,
+          activeMinutes: /** @type {number} */ (resume.activeMinutes),
+          pausedMinutes: /** @type {number} */ (resume.pausedMinutes),
+        }
+      : null,
+  );
+  const stateRef = useRef(state);
+  const visitedRef = useRef(
+    new Set(resume && Array.isArray(resume.screensVisited) ? resume.screensVisited : [`${map.start.col},${map.start.row}`]),
+  );
+  const wrapUsedRef = useRef(resume?.wrapUp === true);
+  const pausedRef = useRef(resume != null);
+  const enteredRef = useRef(false);
+  const persistRef = useRef(() => {});
+  const onEnterRef = useRef(onEnter);
+  const snapshotRef = useRef(active.snapshot);
+  onEnterRef.current = onEnter;
+  snapshotRef.current = active.snapshot;
+  const moveRef = useRef(/** @type {{ x: number, y: number } | null} */ ({ x: 0, y: 0 }));
+  const walkRef = useRef(0);
+  const walkFrameRef = useRef(0);
+  const [walkFrame, setWalkFrame] = useState(0);
+  const attackRef = useRef(false);
+  const potionRef = useRef(false);
+  const appActiveRef = useRef(AppState.currentState === 'active');
+  const orderRef = useRef(/** @type {string[]} */ ([]));
+
+  const setMove = useCallback((vector) => {
+    moveRef.current = vector;
+  }, []);
+
+  const setSlicePaused = useCallback(
+    (value) => {
+      pausedRef.current = value;
+      setSoundPaused(value);
+      active.setPaused(value);
+    },
+    [active.setPaused],
+  );
+
+  useEffect(() => {
+    if (resume) setSlicePaused(true);
+  }, [resume, setSlicePaused]);
+
+  useEffect(() => {
+    setSoundBackground(AppState.currentState !== 'active');
+    const subscription = AppState.addEventListener('change', (next) => {
+      appActiveRef.current = next === 'active';
+      setSoundBackground(next !== 'active');
+      if (next !== 'active') persistRef.current();
+    });
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    const clock = createClock();
+    let raf = 0;
+    const tick = (now) => {
+      const frozen = pausedRef.current || !appActiveRef.current || enteredRef.current;
+      if (frozen) {
+        clock.last = now;
+        clock.acc = 0;
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      /** @type {import('../../../game/sliceWorld.js').WorldEvent[]} */
+      const events = [];
+      let changed = false;
+      advance(clock, now, (dt) => {
+        const stick = moveRef.current;
+        const walking = !!stick && (stick.x !== 0 || stick.y !== 0);
+        walkRef.current = walking ? walkRef.current + dt : 0;
+        const attack = attackRef.current;
+        const usePotion = potionRef.current;
+        attackRef.current = false;
+        potionRef.current = false;
+        const result = stepOverworld(map, stateRef.current, { move: moveRef.current, attack, usePotion }, dt);
+        if (result.state !== stateRef.current) {
+          stateRef.current = result.state;
+          changed = true;
+        }
+        events.push(...result.events);
+      });
+      if (stateRef.current.enteredDungeon && !enteredRef.current) {
+        enteredRef.current = true;
+        const snap = snapshotRef.current();
+        const actual = roundMinutes(snap.activeMinutes);
+        const paused = roundMinutes(snap.pausedMinutes);
+        const handed = handoffDirector(budget, opened.seed, actual, paused, wrapUsedRef.current);
+        onEnterRef.current({
+          seed: opened.seed,
+          startedAt: opened.startedAt,
+          hearts: stateRef.current.hero.hp,
+          potions: stateRef.current.potions,
+          potionsUsed: stateRef.current.potionsUsed,
+          activeMinutes: actual,
+          pausedMinutes: paused,
+          director: handed.director,
+          opening: handed.opening,
+          forceFinale: wrapUsedRef.current,
+          overworldSeconds: Math.round(actual * 60),
+          overworldScreensVisited: visitedRef.current.size,
+          entry: {
+            id: handed.beat.id,
+            type: handed.beat.type,
+            phase: handed.beat.phase[0] ?? 'setup',
+            typicalMinutes: handed.beat.typicalMinutes,
+            actualMinutes: actual,
+            pausedMinutes: paused,
+            room: 'overworld',
+            tier: 0,
+          },
+        });
+      }
+      if (changed) setState(stateRef.current);
+      const frame = walkRef.current > 0 ? Math.floor(walkRef.current / WALK_FRAME_SECONDS) % 4 : 0;
+      if (frame !== walkFrameRef.current) {
+        walkFrameRef.current = frame;
+        setWalkFrame(frame);
+      }
+      for (const event of events) {
+        const sound = soundIdFor(event);
+        if (sound) playSound(sound);
+      }
+      if (events.includes('swing')) buzz('swing');
+      if (events.includes('potion')) buzz('potion');
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [budget, map, opened.seed, opened.startedAt]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return undefined;
+    const applyKeys = (order) => {
+      let x = 0;
+      let y = 0;
+      for (const dir of order) {
+        if (dir === 'left') x -= 1;
+        else if (dir === 'right') x += 1;
+        else if (dir === 'up') y -= 1;
+        else if (dir === 'down') y += 1;
+      }
+      setMove(normalize(x, y));
+    };
+    const down = (event) => {
+      const dir = KEY_TO_DIR[event.key];
+      if (dir) {
+        event.preventDefault();
+        const order = orderRef.current.filter((item) => item !== dir).concat(dir);
+        orderRef.current = order;
+        applyKeys(order);
+        return;
+      }
+      if ((event.key === 'a' || event.key === 'A') && !event.repeat) attackRef.current = true;
+    };
+    const up = (event) => {
+      const dir = KEY_TO_DIR[event.key];
+      if (!dir) return;
+      const order = orderRef.current.filter((item) => item !== dir);
+      orderRef.current = order;
+      applyKeys(order);
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+    };
+  }, [setMove]);
+
+  const hero = state.hero;
+  const screen = map.screens[state.screenRow]?.[state.screenCol] ?? map.screens[map.start.row]?.[map.start.col];
+  const sword = swordSpot(hero);
+  visitedRef.current.add(`${state.screenCol},${state.screenRow}`);
+  persistRef.current = () => {
+    if (enteredRef.current) return;
+    const snap = snapshotRef.current();
+    const current = stateRef.current;
+    void writeSliceResume({
+      version: SLICE_RESUME_VERSION,
+      mode: 'overworld',
+      seed: opened.seed,
+      budget,
+      startedAt: opened.startedAt,
+      gridWidth: map.width,
+      gridHeight: map.height,
+      screenCol: current.screenCol,
+      screenRow: current.screenRow,
+      entryX: current.entry.x,
+      entryY: current.entry.y,
+      facing: current.entry.facing,
+      hearts: current.hero.hp,
+      potions: current.potions,
+      potionsUsed: current.potionsUsed,
+      activeMinutes: snap.activeMinutes,
+      pausedMinutes: snap.pausedMinutes,
+      wrapUp: wrapUsedRef.current,
+      screensVisited: [...visitedRef.current],
+    });
+  };
+  const torchLeft = budget > 0 ? Math.max(0, (budget - active.activeMinutes) / budget) : 0;
+
+  useEffect(() => {
+    persistRef.current();
+  }, [state.screenCol, state.screenRow, state.potions, state.hero.hp]);
+
+  if (!screen) return null;
+
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaView style={[styles.screen, { paddingHorizontal: 0, backgroundColor: palette.ui.background }]}>
+        <View style={{ width: '100%', paddingHorizontal: 16, paddingTop: 2 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <View style={{ flexDirection: 'row', gap: 2 }}>
+              {Array.from({ length: MAX_HP }, (_, index) => (
+                <TileImage
+                  key={index}
+                  source={spriteSource(index < hero.hp ? 'heartFull' : 'heartEmpty', scale)}
+                  size={tilePoints}
+                />
+              ))}
+            </View>
+            <View
+              style={{
+                minWidth: tilePoints,
+                height: tilePoints,
+                marginLeft: 8,
+                paddingHorizontal: 2,
+                borderWidth: 1,
+                borderColor: palette.ui.muted,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 2,
+              }}>
+              {state.potions > 0 ? (
+                <>
+                  <TileImage source={spriteSource('loot', scale)} size={tilePoints - 2} />
+                  <Text style={{ color: palette.ui.text, fontSize: 14, fontVariant: ['tabular-nums'] }}>
+                    {`x${state.potions}`}
+                  </Text>
+                </>
+              ) : null}
+            </View>
+            <Text
+              numberOfLines={1}
+              style={{
+                marginLeft: 'auto',
+                color: palette.ui.text,
+                fontSize: 16,
+                lineHeight: 20,
+                fontVariant: ['tabular-nums'],
+                textAlign: 'right',
+                flexShrink: 0,
+              }}>
+              {formatClock(active.activeMinutes)}
+            </Text>
+          </View>
+          <View
+            style={{
+              height: 8,
+              marginTop: 4,
+              backgroundColor: palette.ui.muted,
+              borderRadius: 2,
+              overflow: 'hidden',
+            }}>
+            <View style={{ width: `${torchLeft * 100}%`, height: 8, backgroundColor: palette.ui.text }} />
+          </View>
+        </View>
+        <View style={{ alignItems: 'center' }}>
+          <View style={{ width: fieldWidth, height: fieldHeight, overflow: 'hidden', backgroundColor: palette.darkest }}>
+            <OverworldLayer tiles={screen.tiles} scale={scale} tilePoints={tilePoints} />
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: snapPoints(hero.x, tilePoints, pixelRatio),
+                top: snapPoints(hero.y, tilePoints, pixelRatio),
+              }}>
+              <TileImage source={heroSprite(hero.facing, scale, walkFrame)} size={tilePoints} />
+            </View>
+            {hero.swordLeft > 0 ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: snapPoints(sword.x, tilePoints, pixelRatio),
+                  top: snapPoints(sword.y, tilePoints, pixelRatio),
+                  transform: [{ rotate: SWORD_TURN[hero.swordFacing] ?? '0deg' }],
+                }}>
+                <TileImage source={spriteSource('sword', scale)} size={tilePoints} />
+              </View>
+            ) : null}
+          </View>
+        </View>
+        <View style={{ flex: 1 }} />
+        <View style={{ alignItems: 'center', gap: 6, paddingBottom: 4, width: '100%' }}>
+          <SliceControls
+            onMove={setMove}
+            onAttack={() => {
+              attackRef.current = true;
+            }}
+            onInteract={() => {}}
+            onInteractHeld={() => {}}
+          />
+          <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 12, width: '100%' }}>
+            <HudButton
+              label="Inventory"
+              disabled={state.potions < 1}
+              fill
+              icon={state.potions > 0 ? spriteSource('loot', scale) : undefined}
+              count={state.potions > 0 ? state.potions : undefined}
+              onPress={() => {
+                potionRef.current = true;
+              }}
+            />
+            <HudButton
+              label="Wrap it up"
+              fill
+              onPress={() => {
+                wrapUsedRef.current = true;
+              }}
+            />
+            <HudButton label="Pause" fill onPress={() => setSlicePaused(true)} />
+          </View>
+          <Text style={[styles.credit, { color: palette.ui.muted }]}>{ART_CREDIT}</Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={onText}
+            style={({ pressed }) => [
+              styles.button,
+              { backgroundColor: pressed ? palette.ui.buttonPressed : palette.ui.button, minHeight: 44 },
+            ]}>
+            <Text style={[styles.buttonText, { color: palette.ui.text }]}>Text game</Text>
+          </Pressable>
+        </View>
+        {active.paused && !enteredRef.current ? (
+          <View style={overlayStyle}>
+            <HudButton label="Resume" onPress={() => setSlicePaused(false)} />
+            <HudButton label="Quit" onPress={onText} />
+          </View>
+        ) : null}
+      </SafeAreaView>
+    </GestureHandlerRootView>
+  );
+}
+
+/**
+ * @param {'swing' | 'potion'} kind
+ */
+function buzz(kind) {
+  const style = kind === 'potion' ? Haptics.ImpactFeedbackStyle.Light : Haptics.ImpactFeedbackStyle.Medium;
+  Promise.resolve(Haptics.impactAsync(style)).catch(() => {});
+}
+
+/**
+ * @param {{ x: number, y: number, swordFacing: string }} hero
+ */
+function swordSpot(hero) {
+  const reach = (TILE * 3) / 4;
+  if (hero.swordFacing === 'right') return { x: hero.x + reach, y: hero.y };
+  if (hero.swordFacing === 'left') return { x: hero.x - reach, y: hero.y };
+  if (hero.swordFacing === 'down') return { x: hero.x, y: hero.y + reach };
+  return { x: hero.x, y: hero.y - reach };
+}
+
+/**
+ * @param {number} gamePx
+ * @param {number} tilePoints
+ * @param {number} pixelRatio
+ */
+function snapPoints(gamePx, tilePoints, pixelRatio) {
+  const points = (gamePx / TILE) * tilePoints;
+  return Math.round(points * pixelRatio) / pixelRatio;
+}
+
+const overlayStyle = {
+  position: 'absolute',
+  left: 0,
+  top: 0,
+  right: 0,
+  bottom: 0,
+  backgroundColor: 'rgba(22, 19, 15, 0.92)',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 12,
+};
+
+/**
+ * @param {{ label: string, onPress?: () => void, disabled?: boolean, fill?: boolean, icon?: number, count?: number }} props
+ */
+function HudButton({ label, onPress, disabled, fill, icon, count }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flex: fill ? 1 : undefined,
+        minHeight: 44,
+        minWidth: fill ? 0 : 160,
+        paddingHorizontal: 10,
+        borderRadius: 12,
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: disabled ? 0.4 : 1,
+        backgroundColor: pressed && !disabled ? palette.ui.buttonPressed : palette.ui.button,
+      })}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+        {icon ? <TileImage source={icon} size={24} /> : null}
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          style={{ color: palette.ui.text, fontSize: 15, fontWeight: '600', textAlign: 'center' }}>
+          {count != null ? `x${count}` : label}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}

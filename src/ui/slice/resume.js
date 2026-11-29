@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { sliceBeatById } from '../../../content/sliceBeats.js';
+import { OVERWORLD_GRIDS, COLS, ROWS, TILE } from '../../../game/constants.js';
 import { BOSS_HP } from '../../../game/enemies.js';
 import { MAX_HP } from '../../../game/sliceHero.js';
 import { POTION_CAP } from '../../../game/sliceWorld.js';
@@ -23,6 +24,8 @@ export function parseSliceResume(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const saved = /** @type {Record<string, unknown>} */ (raw);
   if (saved.version !== SLICE_RESUME_VERSION) return null;
+  if (saved.mode === 'overworld') return parseOverworld(saved);
+  if (saved.mode != null) return null;
   if (!BUDGET_STEPS.includes(/** @type {number} */ (saved.budget))) return null;
   if (!Number.isInteger(saved.seed) || /** @type {number} */ (saved.seed) < 0) return null;
   if (typeof saved.startedAt !== 'string' || saved.startedAt.length === 0) return null;
@@ -110,6 +113,46 @@ export function writeSliceResume(data) {
 export function clearSliceResume() {
   tail = tail.then(() => AsyncStorage.removeItem(KEY)).then(() => {});
   return tail;
+}
+
+/**
+ * An overworld save. The cave is rebuilt from the seed. The hero returns to the
+ * spot where this screen was entered.
+ * @param {Record<string, unknown>} saved
+ */
+function parseOverworld(saved) {
+  if (!BUDGET_STEPS.includes(/** @type {number} */ (saved.budget))) return null;
+  const grid = OVERWORLD_GRIDS[/** @type {number} */ (saved.budget)];
+  if (!grid || saved.gridWidth !== grid.width || saved.gridHeight !== grid.height) return null;
+  if (!Number.isInteger(saved.seed) || /** @type {number} */ (saved.seed) < 0) return null;
+  if (typeof saved.startedAt !== 'string' || saved.startedAt.length === 0) return null;
+  if (!Number.isInteger(saved.screenCol) || !Number.isInteger(saved.screenRow)) return null;
+  if (
+    /** @type {number} */ (saved.screenCol) < 0 ||
+    /** @type {number} */ (saved.screenCol) >= grid.width ||
+    /** @type {number} */ (saved.screenRow) < 0 ||
+    /** @type {number} */ (saved.screenRow) >= grid.height
+  ) {
+    return null;
+  }
+  const limit = COLS * TILE;
+  if (typeof saved.entryX !== 'number' || saved.entryX < -TILE || saved.entryX >= limit) return null;
+  if (typeof saved.entryY !== 'number' || saved.entryY < -TILE || saved.entryY >= ROWS * TILE) return null;
+  if (saved.facing !== 'up' && saved.facing !== 'down' && saved.facing !== 'left' && saved.facing !== 'right') {
+    return null;
+  }
+  if (!whole(saved.hearts) || /** @type {number} */ (saved.hearts) < 1 || /** @type {number} */ (saved.hearts) > MAX_HP) {
+    return null;
+  }
+  if (!whole(saved.potions) || /** @type {number} */ (saved.potions) < 0 || /** @type {number} */ (saved.potions) > POTION_CAP) {
+    return null;
+  }
+  if (!count(saved.potionsUsed)) return null;
+  if (!minutes(saved.activeMinutes) || !minutes(saved.pausedMinutes)) return null;
+  if (typeof saved.wrapUp !== 'boolean') return null;
+  if (!Array.isArray(saved.screensVisited)) return null;
+  if (!saved.screensVisited.every((item) => typeof item === 'string')) return null;
+  return saved;
 }
 
 /**

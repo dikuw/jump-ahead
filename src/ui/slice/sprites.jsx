@@ -219,6 +219,15 @@ export const SLICE_SPRITES = {
   death_short_v: { 5: require('../../../assets/slice/5/death_short_v.png'), 6: require('../../../assets/slice/6/death_short_v.png') },
   death_rib_a: { 5: require('../../../assets/slice/5/death_rib_a.png'), 6: require('../../../assets/slice/6/death_rib_a.png') },
   death_rib_b: { 5: require('../../../assets/slice/5/death_rib_b.png'), 6: require('../../../assets/slice/6/death_rib_b.png') },
+  ow_grass_a: { 5: require('../../../assets/slice/5/ow_grass_a.png'), 6: require('../../../assets/slice/6/ow_grass_a.png') },
+  ow_grass_b: { 5: require('../../../assets/slice/5/ow_grass_b.png'), 6: require('../../../assets/slice/6/ow_grass_b.png') },
+  ow_grass_c: { 5: require('../../../assets/slice/5/ow_grass_c.png'), 6: require('../../../assets/slice/6/ow_grass_c.png') },
+  ow_path: { 5: require('../../../assets/slice/5/ow_path.png'), 6: require('../../../assets/slice/6/ow_path.png') },
+  ow_tree: { 5: require('../../../assets/slice/5/ow_tree.png'), 6: require('../../../assets/slice/6/ow_tree.png') },
+  ow_bush: { 5: require('../../../assets/slice/5/ow_bush.png'), 6: require('../../../assets/slice/6/ow_bush.png') },
+  ow_rock: { 5: require('../../../assets/slice/5/ow_rock.png'), 6: require('../../../assets/slice/6/ow_rock.png') },
+  ow_water: { 5: require('../../../assets/slice/5/ow_water.png'), 6: require('../../../assets/slice/6/ow_water.png') },
+  ow_entrance: { 5: require('../../../assets/slice/5/ow_entrance.png'), 6: require('../../../assets/slice/6/ow_entrance.png') },
 };
 
 /**

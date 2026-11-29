@@ -24,6 +24,20 @@ export const BUDGET_MIN = 5;
 export const SLICE_BUDGETS = [5, 10];
 
 /**
+ * Overworld screens across and down for each budget in minutes.
+ * Tune these. 15 and 20 share a grid. 25 and 30 share a grid.
+ * @type {Record<number, { width: number, height: number }>}
+ */
+export const OVERWORLD_GRIDS = {
+  5: { width: 3, height: 2 },
+  10: { width: 3, height: 3 },
+  15: { width: 4, height: 3 },
+  20: { width: 4, height: 3 },
+  25: { width: 4, height: 4 },
+  30: { width: 4, height: 4 },
+};
+
+/**
  * k = floor(screenWidthPx / (COLS * TILE)). At least 1.
  * An iPhone 14 Pro (393pt at 3x) is k = 6.
  * @param {number} screenWidthPx

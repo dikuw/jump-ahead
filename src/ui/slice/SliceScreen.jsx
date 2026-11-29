@@ -65,9 +65,10 @@ const SWORD_TURN = {
  *   onText: () => void,
  *   onFinish: (log: object) => void,
  *   resume?: Record<string, any> | null,
+ *   handoff?: Record<string, any> | null,
  * }} props
  */
-export function SliceScreen({ budget, onText, onFinish, resume = null }) {
+export function SliceScreen({ budget, onText, onFinish, resume = null, handoff = null }) {
   const { width } = useWindowDimensions();
   const pixelRatio = PixelRatio.get();
   const scale = playfieldScale(Math.round(width * pixelRatio));
@@ -80,32 +81,64 @@ export function SliceScreen({ budget, onText, onFinish, resume = null }) {
       null
     ),
   );
-  if (!session.current) session.current = openingSession(budget, resume);
+  if (!session.current) session.current = openingSession(budget, resume, handoff);
   const opened = session.current;
 
-  const [world, setWorld] = useState(() =>
-    resume ? worldFromResume(resume, opened.beat) : createWorld({ roomName: opened.beat.room }),
-  );
+  const [world, setWorld] = useState(() => {
+    if (handoff) {
+      return createWorld({
+        roomName: opened.beat.room,
+        tier: tierFor(opened.beat, handoff.director),
+        hp: handoff.hearts,
+        potions: handoff.potions,
+        potionsUsed: handoff.potionsUsed,
+        wrapUp: handoff.forceFinale === true,
+      });
+    }
+    return resume ? worldFromResume(resume, opened.beat) : createWorld({ roomName: opened.beat.room });
+  });
   const [hurtOn, setHurtOn] = useState(false);
   const active = useActiveClock(
-    resume
+    handoff
       ? {
-          paused: true,
-          activeMinutes: /** @type {number} */ (resume.activeMinutes),
-          pausedMinutes: /** @type {number} */ (resume.pausedMinutes),
+          paused: false,
+          activeMinutes: /** @type {number} */ (handoff.activeMinutes),
+          pausedMinutes: /** @type {number} */ (handoff.pausedMinutes),
         }
-      : null,
+      : resume
+        ? {
+            paused: true,
+            activeMinutes: /** @type {number} */ (resume.activeMinutes),
+            pausedMinutes: /** @type {number} */ (resume.pausedMinutes),
+          }
+        : null,
   );
   const worldRef = useRef(world);
-  const runRef = useRef(resume ? /** @type {import('../../../engine/director.js').RunState} */ (resume.director) : createRunState(budget, opened.seed));
-  const beatRef = useRef(opened.beat);
-  const entriesRef = useRef(/** @type {object[]} */ (resume ? resume.entries.slice() : []));
-  const markRef = useRef(
-    resume
-      ? { active: /** @type {number} */ (resume.markActive), paused: /** @type {number} */ (resume.markPaused) }
-      : { active: 0, paused: 0 },
+  const runRef = useRef(
+    handoff
+      ? /** @type {import('../../../engine/director.js').RunState} */ (handoff.director)
+      : resume
+        ? /** @type {import('../../../engine/director.js').RunState} */ (resume.director)
+        : createRunState(budget, opened.seed),
   );
-  const wrapUsedRef = useRef(resume?.wrapUp === true || resume?.director?.forceFinale === true);
+  const beatRef = useRef(opened.beat);
+  const entriesRef = useRef(
+    /** @type {object[]} */ (handoff ? [handoff.entry] : resume ? resume.entries.slice() : []),
+  );
+  const markRef = useRef(
+    handoff
+      ? { active: /** @type {number} */ (handoff.activeMinutes), paused: /** @type {number} */ (handoff.pausedMinutes) }
+      : resume
+        ? { active: /** @type {number} */ (resume.markActive), paused: /** @type {number} */ (resume.markPaused) }
+        : { active: 0, paused: 0 },
+  );
+  const wrapUsedRef = useRef(
+    handoff?.forceFinale === true || resume?.wrapUp === true || resume?.director?.forceFinale === true,
+  );
+  const overworldLogRef = useRef({
+    seconds: handoff ? /** @type {number} */ (handoff.overworldSeconds) : 0,
+    screens: handoff ? /** @type {number} */ (handoff.overworldScreensVisited) : 0,
+  });
   const doneRef = useRef(false);
   const loopRef = useRef(/** @type {import('../../../game/loop.js').Clock | null} */ (null));
   const onFinishRef = useRef(onFinish);
@@ -233,6 +266,8 @@ export function SliceScreen({ budget, onText, onFinish, resume = null }) {
         ink_hits_taken: worldRef.current.inkHitsTaken ?? 0,
         boss_deaths: worldRef.current.bossDeaths ?? 0,
         boss_hp_at_each_death: (worldRef.current.bossHpAtEachDeath ?? []).slice(),
+        overworld_seconds: overworldLogRef.current.seconds,
+        overworld_screens_visited: overworldLogRef.current.screens,
         flawless_boss:
           (worldRef.current.bossDeaths ?? 0) === 0 &&
           entriesRef.current.some((entry) => /** @type {{ room?: string }} */ (entry).room === 'boss'),
@@ -987,7 +1022,14 @@ function HudButton({ label, onPress, disabled, fill, icon, count }) {
  * @param {number} budget
  * @param {Record<string, any> | null} resume
  */
-function openingSession(budget, resume) {
+function openingSession(budget, resume, handoff) {
+  if (handoff) {
+    return {
+      seed: /** @type {number} */ (handoff.seed),
+      startedAt: /** @type {string} */ (handoff.startedAt),
+      beat: /** @type {import('../../../content/sliceBeats.js').SliceBeat} */ (handoff.opening),
+    };
+  }
   if (resume) {
     const beat = sliceBeatById(/** @type {string} */ (resume.beatId));
     if (!beat) throw new Error(`Missing slice beat ${resume.beatId}`);
