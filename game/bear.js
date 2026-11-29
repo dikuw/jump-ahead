@@ -2,7 +2,7 @@
 
 /**
  * The overworld bear. One per some screens. It never changes the tiles.
- * Sword damage is the existing one heart per hit, so 6 HP is six hits.
+ * Sword damage is the existing one heart per hit, so 2 HP is two hits.
  * Plain ESM: do not import React, React Native, or Expo.
  */
 
@@ -12,8 +12,8 @@ import { TILE, moveBody, overlapsSolid } from './collision.js';
 import { COLS, ROWS } from './constants.js';
 import { facingFromVector } from './input.js';
 
-/** Six sword hits. The sword itself still takes one heart per swing. */
-export const BEAR_HP = 6;
+/** Two sword hits. The sword itself still takes one heart per swing. */
+export const BEAR_HP = 2;
 /** Tiles per second while chasing. */
 export const BEAR_TILES_PER_SECOND = 0.8;
 /** Idle until the hero is this close. Exactly 6 counts as close. */

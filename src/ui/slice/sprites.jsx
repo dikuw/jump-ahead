@@ -248,6 +248,26 @@ export const SLICE_SPRITES = {
   bear_walk_right_1: { 5: require('../../../assets/slice/5/bear_walk_right_1.png'), 6: require('../../../assets/slice/6/bear_walk_right_1.png') },
   bear_walk_right_2: { 5: require('../../../assets/slice/5/bear_walk_right_2.png'), 6: require('../../../assets/slice/6/bear_walk_right_2.png') },
   bear_walk_right_3: { 5: require('../../../assets/slice/5/bear_walk_right_3.png'), 6: require('../../../assets/slice/6/bear_walk_right_3.png') },
+  lizard_down: { 5: require('../../../assets/slice/5/lizard_down.png'), 6: require('../../../assets/slice/6/lizard_down.png') },
+  lizard_up: { 5: require('../../../assets/slice/5/lizard_up.png'), 6: require('../../../assets/slice/6/lizard_up.png') },
+  lizard_left: { 5: require('../../../assets/slice/5/lizard_left.png'), 6: require('../../../assets/slice/6/lizard_left.png') },
+  lizard_right: { 5: require('../../../assets/slice/5/lizard_right.png'), 6: require('../../../assets/slice/6/lizard_right.png') },
+  lizard_walk_down_0: { 5: require('../../../assets/slice/5/lizard_walk_down_0.png'), 6: require('../../../assets/slice/6/lizard_walk_down_0.png') },
+  lizard_walk_down_1: { 5: require('../../../assets/slice/5/lizard_walk_down_1.png'), 6: require('../../../assets/slice/6/lizard_walk_down_1.png') },
+  lizard_walk_down_2: { 5: require('../../../assets/slice/5/lizard_walk_down_2.png'), 6: require('../../../assets/slice/6/lizard_walk_down_2.png') },
+  lizard_walk_down_3: { 5: require('../../../assets/slice/5/lizard_walk_down_3.png'), 6: require('../../../assets/slice/6/lizard_walk_down_3.png') },
+  lizard_walk_up_0: { 5: require('../../../assets/slice/5/lizard_walk_up_0.png'), 6: require('../../../assets/slice/6/lizard_walk_up_0.png') },
+  lizard_walk_up_1: { 5: require('../../../assets/slice/5/lizard_walk_up_1.png'), 6: require('../../../assets/slice/6/lizard_walk_up_1.png') },
+  lizard_walk_up_2: { 5: require('../../../assets/slice/5/lizard_walk_up_2.png'), 6: require('../../../assets/slice/6/lizard_walk_up_2.png') },
+  lizard_walk_up_3: { 5: require('../../../assets/slice/5/lizard_walk_up_3.png'), 6: require('../../../assets/slice/6/lizard_walk_up_3.png') },
+  lizard_walk_left_0: { 5: require('../../../assets/slice/5/lizard_walk_left_0.png'), 6: require('../../../assets/slice/6/lizard_walk_left_0.png') },
+  lizard_walk_left_1: { 5: require('../../../assets/slice/5/lizard_walk_left_1.png'), 6: require('../../../assets/slice/6/lizard_walk_left_1.png') },
+  lizard_walk_left_2: { 5: require('../../../assets/slice/5/lizard_walk_left_2.png'), 6: require('../../../assets/slice/6/lizard_walk_left_2.png') },
+  lizard_walk_left_3: { 5: require('../../../assets/slice/5/lizard_walk_left_3.png'), 6: require('../../../assets/slice/6/lizard_walk_left_3.png') },
+  lizard_walk_right_0: { 5: require('../../../assets/slice/5/lizard_walk_right_0.png'), 6: require('../../../assets/slice/6/lizard_walk_right_0.png') },
+  lizard_walk_right_1: { 5: require('../../../assets/slice/5/lizard_walk_right_1.png'), 6: require('../../../assets/slice/6/lizard_walk_right_1.png') },
+  lizard_walk_right_2: { 5: require('../../../assets/slice/5/lizard_walk_right_2.png'), 6: require('../../../assets/slice/6/lizard_walk_right_2.png') },
+  lizard_walk_right_3: { 5: require('../../../assets/slice/5/lizard_walk_right_3.png'), 6: require('../../../assets/slice/6/lizard_walk_right_3.png') },
 };
 
 /**
@@ -317,6 +337,20 @@ export function bearSprite(facing, k, frame = -1) {
   if (frame < 0) return spriteSource(`bear_${key}`, k);
   const index = ((frame % 4) + 4) % 4;
   return spriteSource(`bear_walk_${key}_${index}`, k);
+}
+
+/**
+ * The still is the idle frame. A negative frame selects it.
+ * Walk frames play while the lizard is creeping or dashing.
+ * @param {string} facing
+ * @param {number} k
+ * @param {number} [frame]
+ */
+export function lizardSprite(facing, k, frame = -1) {
+  const key = facing === 'up' || facing === 'down' || facing === 'left' || facing === 'right' ? facing : 'down';
+  if (frame < 0) return spriteSource(`lizard_${key}`, k);
+  const index = ((frame % 4) + 4) % 4;
+  return spriteSource(`lizard_walk_${key}_${index}`, k);
 }
 
 /**

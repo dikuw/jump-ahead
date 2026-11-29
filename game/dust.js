@@ -2,7 +2,7 @@
 
 /**
  * Visual dust after an enemy death. The fight does not read this.
- * A monk or archivist leaves 6 motes for 5 seconds. The Warden leaves 14 for 8.
+ * A monk, an archivist, a bear, or a lizard leaves 6 motes for 5 seconds. The Warden leaves 14 for 8.
  * Plain ESM: do not import React, React Native, or Expo.
  */
 
@@ -10,7 +10,7 @@ import { dustColors } from '../content/deathColors.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
 import { frameAtDeath } from './deathGhost.js';
 
-/** @typedef {'monk' | 'archivist' | 'warden' | 'bear'} DustKind */
+/** @typedef {'monk' | 'archivist' | 'warden' | 'bear' | 'lizard'} DustKind */
 /**
  * @typedef {{
  *   index: number,

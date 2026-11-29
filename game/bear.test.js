@@ -31,7 +31,7 @@ import { HEART_DROP_CHANCE, HEART_DROP_SECONDS, RESPAWN_HP } from './sliceWorld.
 const IDLE = { move: null, attack: false, usePotion: false };
 
 test('bear HP, speed, and lunge distance are the tuned constants', () => {
-  assert.equal(BEAR_HP, 6);
+  assert.equal(BEAR_HP, 2);
   assert.equal(BEAR_TILES_PER_SECOND, 0.8);
   assert.equal(BEAR_LUNGE_TILES, 1.5);
   assert.equal(BEAR_LUNGE_TILES_PER_SECOND, 4);
@@ -132,7 +132,7 @@ test('a bear stops at the screen edge instead of leaving through it', () => {
   assert.ok(next.x + 2 >= 0);
 });
 
-test('a sword hit during the flash does not cancel it, and six hits kill', () => {
+test('a sword hit during the flash does not cancel it, and two hits kill', () => {
   const world = generateOverworld(1, 10);
   const found = bearScreen(world, 1);
   assert.ok(found);

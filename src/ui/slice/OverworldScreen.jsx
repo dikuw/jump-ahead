@@ -8,6 +8,7 @@ import { ART_CREDIT } from '../../../content/art.js';
 import { palette } from '../../../content/palette.js';
 import { soundIdFor } from '../../../content/sounds.js';
 import { BEAR_FLASH_BLINK, bearFrame, bearSpawns } from '../../../game/bear.js';
+import { LIZARD_FLASH_BLINK, lizardFrame, lizardSpawns } from '../../../game/lizard.js';
 import { COLS, ROWS, TILE, playfieldScale } from '../../../game/constants.js';
 import { motePlace, moteVisible } from '../../../game/dust.js';
 import { HERO_FLASH_SECONDS } from '../../../game/heroDeath.js';
@@ -23,9 +24,10 @@ import { SliceControls } from './Controls.jsx';
 import { DeathGhostView } from './DeathGhost.jsx';
 import { OverworldLayer } from './OverworldLayer.jsx';
 import { writeSliceResume, SLICE_RESUME_VERSION } from './resume.js';
-import { TileImage, bearSprite, heroSprite, spriteSource } from './sprites.jsx';
+import { TileImage, bearSprite, heroSprite, lizardSprite, spriteSource } from './sprites.jsx';
 
 let bearSoundNoted = false;
+let lizardSoundNoted = false;
 
 const KEY_TO_DIR = {
   ArrowUp: 'up',
@@ -91,6 +93,7 @@ export function OverworldScreen({ budget, onText, onQuit, onEnter, resume = null
             y: resume.entryY,
             facing: resume.facing,
             killed: Array.isArray(resume.bearsKilled) ? resume.bearsKilled : [],
+            lizardsKilled: Array.isArray(resume.lizardsKilled) ? resume.lizardsKilled : [],
           }
         : { seed: opened.seed },
     ),
@@ -237,6 +240,16 @@ export function OverworldScreen({ budget, onText, onQuit, onEnter, resume = null
           bearSoundNoted = true;
           console.log('no sound mapped for bear');
         }
+        if (
+          !lizardSoundNoted &&
+          event &&
+          typeof event === 'object' &&
+          event.type === 'enemy_died' &&
+          event.kind === 'lizard'
+        ) {
+          lizardSoundNoted = true;
+          console.log('no sound mapped for lizard');
+        }
         const sound = soundIdFor(event);
         if (sound) playSound(sound);
       }
@@ -318,13 +331,14 @@ export function OverworldScreen({ budget, onText, onQuit, onEnter, resume = null
       wrapUp: wrapUsedRef.current,
       screensVisited: [...visitedRef.current],
       bearsKilled: current.killed,
+      lizardsKilled: current.lizardsKilled ?? [],
     });
   };
   const torchLeft = budget > 0 ? Math.max(0, (budget - active.activeMinutes) / budget) : 0;
 
   useEffect(() => {
     persistRef.current();
-  }, [state.screenCol, state.screenRow, state.potions, state.hero.hp, state.killed, state.phase]);
+  }, [state.screenCol, state.screenRow, state.potions, state.hero.hp, state.killed, state.lizardsKilled, state.phase]);
 
   if (!screen) return null;
 
@@ -442,6 +456,30 @@ export function OverworldScreen({ budget, onText, onQuit, onEnter, resume = null
                   }}>
                   <TileImage source={source} size={tilePoints} />
                   {telegraph || bear.flash > 0 ? (
+                    <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0 }}>
+                      <TileImage source={source} size={tilePoints} tint="#ffffff" />
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+            {(state.lizards ?? []).map((lizard) => {
+              if (!lizard.alive) return null;
+              const frame = lizardFrame(lizard);
+              const source = lizardSprite(lizard.facing, scale, frame);
+              const telegraph =
+                lizard.phase === 'flash' && Math.floor(lizard.phaseTime / LIZARD_FLASH_BLINK) % 2 === 0;
+              return (
+                <View
+                  key={`lizard-${lizard.id}`}
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    left: snapPoints(lizard.x, tilePoints, pixelRatio),
+                    top: snapPoints(lizard.y, tilePoints, pixelRatio),
+                  }}>
+                  <TileImage source={source} size={tilePoints} />
+                  {telegraph || lizard.flash > 0 ? (
                     <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0 }}>
                       <TileImage source={source} size={tilePoints} tint="#ffffff" />
                     </View>
@@ -577,12 +615,16 @@ export function OverworldScreen({ budget, onText, onQuit, onEnter, resume = null
  */
 function logOverworldBears(seed, world) {
   const spawns = bearSpawns(world, seed);
+  const lizards = lizardSpawns(world, seed);
   const lines = [`overworld seed ${seed} grid ${world.width}x${world.height}`];
   for (let row = 0; row < world.screens.length; row += 1) {
     const line = world.screens[row] ?? [];
     for (let col = 0; col < line.length; col += 1) {
       const tile = spawns[`${col},${row}`];
-      lines.push(tile ? `screen ${col},${row} bears 1 at ${tile.col},${tile.row}` : `screen ${col},${row} bears 0`);
+      const lizard = lizards[`${col},${row}`];
+      const bearText = tile ? `bears 1 at ${tile.col},${tile.row}` : 'bears 0';
+      const lizardText = lizard ? `lizards 1 at ${lizard.col},${lizard.row}` : 'lizards 0';
+      lines.push(`screen ${col},${row} ${bearText} ${lizardText}`);
     }
   }
   console.log(lines.join('\n'));

@@ -13,6 +13,7 @@ import { nextSliceBeat } from '../content/sliceBeats.js';
 import { createRunState, recordBeat } from '../engine/director.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
 import { bearForEntry, stepBear } from './bear.js';
+import { lizardBodyRect, lizardForEntry, stepLizard } from './lizard.js';
 import {
   FLASH_SECONDS,
   HURT_INVULN,
@@ -90,7 +91,9 @@ const BLOCKERS = ['ow_tree', 'ow_bush', 'ow_rock'];
  *   enteredDungeon: boolean,
  *   seed: number,
  *   killed: string[],
+ *   lizardsKilled: string[],
  *   bears: import('./bear.js').Bear[],
+ *   lizards: import('./lizard.js').Lizard[],
  *   pickups: import('./sliceWorld.js').HeartPickup[],
  *   ghosts: import('./deathGhost.js').DeathGhost[],
  *   dust: import('./dust.js').DustCloud[],
@@ -102,8 +105,12 @@ const BLOCKERS = ['ow_tree', 'ow_bush', 'ow_rock'];
 
 /** @type {import('./bear.js').Bear[]} */
 const NO_BEARS = [];
+/** @type {import('./lizard.js').Lizard[]} */
+const NO_LIZARDS = [];
 /** @type {string[]} */
 const NO_KILLED = [];
+/** @type {string[]} */
+const NO_LIZARD_KILLS = [];
 /** @type {import('./sliceWorld.js').HeartPickup[]} */
 const NO_PICKUPS = [];
 /** @type {import('./deathGhost.js').DeathGhost[]} */
@@ -170,6 +177,7 @@ export function generateOverworld(seed, budgetMinutes) {
  *   facing?: Facing,
  *   seed?: number,
  *   killed?: string[],
+ *   lizardsKilled?: string[],
  * }} [options]
  * @returns {OverworldState}
  */
@@ -186,6 +194,8 @@ export function beginOverworld(world, options = {}) {
   const entry = { x: hero.x, y: hero.y, facing: hero.facing };
   const seed = options.seed ?? 0;
   const killed = options.killed ? options.killed.slice() : NO_KILLED;
+  const lizardsKilled = options.lizardsKilled ? options.lizardsKilled.slice() : NO_LIZARD_KILLS;
+  const bears = arrivedBears(world, seed, screenCol, screenRow, entry, killed);
   return {
     hero,
     screenCol,
@@ -196,7 +206,9 @@ export function beginOverworld(world, options = {}) {
     enteredDungeon: false,
     seed,
     killed,
-    bears: arrivedBears(world, seed, screenCol, screenRow, entry, killed),
+    lizardsKilled,
+    bears,
+    lizards: arrivedLizards(world, seed, screenCol, screenRow, entry, lizardsKilled, bears),
     pickups: NO_PICKUPS,
     ghosts: NO_GHOSTS,
     dust: NO_DUST,
@@ -208,7 +220,7 @@ export function beginOverworld(world, options = {}) {
 
 /**
  * Walk, swing, and drink. A gap cuts to the neighbor. The cave ends the walk.
- * A bear on the screen uses the same sword, knockback, and heart rules as a monk.
+ * A bear or a lizard on the screen uses the same sword, knockback, and heart rules as a monk.
  * Trees, bushes, rocks, and water stop the body the way a wall does.
  * The swing does not change them.
  * @param {Overworld} world
@@ -261,10 +273,12 @@ export function stepOverworld(world, state, input, dtSeconds) {
         potions,
         potionsUsed,
         bears: fought.bears,
+        lizards: fought.lizards,
         pickups: fought.pickups,
         ghosts: fought.ghosts,
         dust: fought.dust,
         killed: fought.killed,
+        lizardsKilled: fought.lizardsKilled,
         phase: 'dying',
         deathTime: 0,
         bones: null,
@@ -278,10 +292,12 @@ export function stepOverworld(world, state, input, dtSeconds) {
     potions === state.potions &&
     potionsUsed === state.potionsUsed &&
     fought.bears === state.bears &&
+    fought.lizards === state.lizards &&
     fought.pickups === state.pickups &&
     fought.ghosts === state.ghosts &&
     fought.dust === state.dust &&
     fought.killed === state.killed &&
+    fought.lizardsKilled === state.lizardsKilled &&
     !enteredDungeon
   ) {
     return { state, events };
@@ -294,10 +310,12 @@ export function stepOverworld(world, state, input, dtSeconds) {
       potionsUsed,
       enteredDungeon,
       bears: fought.bears,
+      lizards: fought.lizards,
       pickups: fought.pickups,
       ghosts: fought.ghosts,
       dust: fought.dust,
       killed: fought.killed,
+      lizardsKilled: fought.lizardsKilled,
       phase: 'play',
       deathTime: 0,
       bones: null,
@@ -787,6 +805,7 @@ function shiftScreen(world, state, hero, left, potions, potionsUsed, dtSeconds) 
   const entry = { x: arrived.x, y: arrived.y, facing: arrived.facing };
   const standing = world.screens[screenRow]?.[screenCol];
   const enteredDungeon = standing ? groundTile(standing.tiles, arrived.x, arrived.y) === 'ow_entrance' : false;
+  const bears = arrivedBears(world, state.seed, screenCol, screenRow, entry, state.killed);
   return {
     ...state,
     hero: tickTimers(arrived, dtSeconds),
@@ -796,7 +815,8 @@ function shiftScreen(world, state, hero, left, potions, potionsUsed, dtSeconds) 
     potionsUsed,
     entry,
     enteredDungeon,
-    bears: arrivedBears(world, state.seed, screenCol, screenRow, entry, state.killed),
+    bears,
+    lizards: arrivedLizards(world, state.seed, screenCol, screenRow, entry, state.lizardsKilled ?? NO_LIZARD_KILLS, bears),
     pickups: NO_PICKUPS,
     ghosts: NO_GHOSTS,
     dust: NO_DUST,
@@ -820,8 +840,25 @@ function arrivedBears(world, seed, screenCol, screenRow, entry, killed) {
 }
 
 /**
- * Move the bear, then the sword, then contact. A new ghost or dust cloud
- * is appended after the age step, so this frame does not shorten it.
+ * @param {Overworld} world
+ * @param {number} seed
+ * @param {number} screenCol
+ * @param {number} screenRow
+ * @param {{ x: number, y: number, facing: Facing }} entry
+ * @param {string[]} killed
+ * @param {import('./bear.js').Bear[]} bears
+ */
+function arrivedLizards(world, seed, screenCol, screenRow, entry, killed, bears) {
+  const standing = bears[0];
+  const bearTile = standing ? { col: standing.x / TILE, row: standing.y / TILE } : null;
+  const lizard = lizardForEntry(world, seed, screenCol, screenRow, entry, killed, bearTile);
+  return lizard ? [lizard] : NO_LIZARDS;
+}
+
+/**
+ * Move each enemy, then one sword hit, then contact. The bear is checked
+ * before the lizard. A new ghost or dust cloud is appended after the age
+ * step, so this frame does not shorten it.
  * @param {OverworldState} state
  * @param {import('./sliceHero.js').SliceHero} hero
  * @param {string[][]} tiles
@@ -841,30 +878,68 @@ function fightBears(state, hero, tiles, events, dtSeconds) {
     return { ...bear, ...knocked, hp, alive: hp > 0, flash: FLASH_SECONDS };
   });
   if (struck) hero = { ...hero, swordHit: true };
+  const lizardsBefore = state.lizards ?? NO_LIZARDS;
+  const lizardsStepped = lizardsBefore.map((lizard) => stepLizard(lizard, hero, dtSeconds, tiles));
+  const lizardsAfter = lizardsStepped.map((lizard) => {
+    if (struck || !lizard.alive || hero.swordLeft <= 0 || hero.swordHit) return lizard;
+    if (!rectsOverlap(swordRect(hero.x, hero.y, hero.swordFacing), lizardBodyRect(lizard.x, lizard.y))) return lizard;
+    struck = true;
+    const knocked = knockback(lizard.x, lizard.y, hero.swordFacing, tiles);
+    const hp = lizard.hp - 1;
+    return { ...lizard, ...knocked, hp, alive: hp > 0, flash: FLASH_SECONDS };
+  });
+  if (struck) hero = { ...hero, swordHit: true };
   for (let index = 0; index < after.length; index += 1) {
     const next = after[index];
     if (stepped[index]?.alive && next && !next.alive) events.push({ type: 'enemy_died', kind: 'bear' });
   }
+  for (let index = 0; index < lizardsAfter.length; index += 1) {
+    const next = lizardsAfter[index];
+    if (lizardsStepped[index]?.alive && next && !next.alive) events.push({ type: 'enemy_died', kind: 'lizard' });
+  }
   let ghosts = stepGhosts(state.ghosts ?? NO_GHOSTS, dtSeconds);
-  const bornGhosts = ghostsFromDeaths(stepped, after, 'bear');
+  const bornGhosts = ghostsFromDeaths(stepped, after, 'bear').concat(ghostsFromDeaths(lizardsStepped, lizardsAfter, 'lizard'));
   if (bornGhosts.length > 0) ghosts = ghosts.concat(bornGhosts);
   let dust = stepDust(state.dust ?? NO_DUST, dtSeconds);
-  const bornDust = dustFromDeaths(stepped, after, 'bear');
+  const bornDust = dustFromDeaths(stepped, after, 'bear').concat(dustFromDeaths(lizardsStepped, lizardsAfter, 'lizard'));
   if (bornDust.length > 0) dust = capDust(dust.concat(bornDust));
   let killed = state.killed ?? NO_KILLED;
+  let lizardsKilled = state.lizardsKilled ?? NO_LIZARD_KILLS;
   let pickups = state.pickups ?? NO_PICKUPS;
   for (let index = 0; index < after.length; index += 1) {
     const prev = stepped[index];
     const next = after[index];
     if (!prev?.alive || !next || next.alive) continue;
     if (!killed.includes(next.id)) killed = killed.concat(next.id);
-    const drop = heartDrop(state.seed, next.id, next.x, next.y);
+    const drop = heartDrop(state.seed, next.id, next.x, next.y, 'bear');
+    if (drop) pickups = pickups.concat(drop);
+  }
+  for (let index = 0; index < lizardsAfter.length; index += 1) {
+    const prev = lizardsStepped[index];
+    const next = lizardsAfter[index];
+    if (!prev?.alive || !next || next.alive) continue;
+    if (!lizardsKilled.includes(next.id)) lizardsKilled = lizardsKilled.concat(next.id);
+    const drop = heartDrop(state.seed, next.id, next.x, next.y, 'lizard');
     if (drop) pickups = pickups.concat(drop);
   }
   const bears = keptBears(before, after);
+  const lizards = keptLizards(lizardsBefore, lizardsAfter);
   let lethal = false;
   if (hero.hp > 0 && hero.invuln <= 0) {
     const touching = bears.find((bear) => rectsOverlap(bodyRect(hero.x, hero.y), bodyRect(bear.x, bear.y)));
+    if (touching) {
+      const hp = hero.hp - 1;
+      const knocked = knockback(hero.x, hero.y, awayFacing(touching, hero), tiles);
+      hero = { ...hero, ...knocked, hp, invuln: HURT_INVULN };
+      events.push('hurt');
+      if (hp <= 0) {
+        events.push({ type: 'hero_died' });
+        lethal = true;
+      } else events.push({ type: 'hero_hurt' });
+    }
+  }
+  if (hero.hp > 0 && hero.invuln <= 0) {
+    const touching = lizards.find((lizard) => rectsOverlap(bodyRect(hero.x, hero.y), lizardBodyRect(lizard.x, lizard.y)));
     if (touching) {
       const hp = hero.hp - 1;
       const knocked = knockback(hero.x, hero.y, awayFacing(touching, hero), tiles);
@@ -882,7 +957,7 @@ function fightBears(state, hero, tiles, events, dtSeconds) {
     if (collected.gained > 0) hero = { ...hero, hp: collected.hp };
     for (let index = 0; index < collected.gained; index += 1) events.push({ type: 'heart_pickup' });
   }
-  return { hero, bears, pickups, ghosts, dust, killed, lethal };
+  return { hero, bears, lizards, pickups, ghosts, dust, killed, lizardsKilled, lethal };
 }
 
 /**
@@ -904,16 +979,35 @@ function keptBears(before, after) {
 }
 
 /**
+ * @param {import('./lizard.js').Lizard[]} before
+ * @param {import('./lizard.js').Lizard[]} after
+ */
+function keptLizards(before, after) {
+  if (before.length === after.length) {
+    let same = true;
+    for (let index = 0; index < before.length; index += 1) {
+      if (before[index] !== after[index]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return before;
+  }
+  return after.filter((lizard) => lizard.alive);
+}
+
+/**
  * Same 15% as a monk. A missing roll does not drop one.
  * The heart sits on the corpse and is cleared when the screen changes.
  * @param {number} seed
  * @param {string} id
  * @param {number} x
  * @param {number} y
+ * @param {'bear' | 'lizard'} kind
  * @returns {import('./sliceWorld.js').HeartPickup | null}
  */
-function heartDrop(seed, id, x, y) {
-  const roll = mulberry32(mixSeed(seed, `bear-heart:${id}`))();
+function heartDrop(seed, id, x, y, kind) {
+  const roll = mulberry32(mixSeed(seed, `${kind}-heart:${id}`))();
   if (roll >= HEART_DROP_CHANCE) return null;
   return { x, y, age: 0 };
 }
@@ -948,7 +1042,7 @@ function collectHearts(pickups, hero, dtSeconds) {
 /**
  * The last heart plays the dungeon death pictures, then the hero is back
  * at this screen's entry with 3 hearts. There is no room-reload fade.
- * Living bears return to their spawn tiles. Killed bears stay dead.
+ * Living bears and lizards return to their spawn tiles. Killed ones stay dead.
  * @param {Overworld} world
  * @param {OverworldState} state
  * @param {number} dtSeconds
@@ -966,6 +1060,7 @@ function stepOverworldDying(world, state, dtSeconds) {
   }
   if (deathTime >= HERO_DEATH_SECONDS) {
     const entry = state.entry;
+    const bears = arrivedBears(world, state.seed, state.screenCol, state.screenRow, entry, state.killed);
     const hero = {
       ...state.hero,
       x: entry.x,
@@ -982,7 +1077,16 @@ function stepOverworldDying(world, state, dtSeconds) {
       state: {
         ...state,
         hero,
-        bears: arrivedBears(world, state.seed, state.screenCol, state.screenRow, entry, state.killed),
+        bears,
+        lizards: arrivedLizards(
+          world,
+          state.seed,
+          state.screenCol,
+          state.screenRow,
+          entry,
+          state.lizardsKilled ?? NO_LIZARD_KILLS,
+          bears,
+        ),
         pickups: NO_PICKUPS,
         ghosts: NO_GHOSTS,
         dust: NO_DUST,
