@@ -14,6 +14,7 @@ const SOURCES = {
   archivist_death: require('../../assets/sounds/archivist_death.wav'),
   warden_death: require('../../assets/sounds/warden_death.wav'),
   hero_hurt: require('../../assets/sounds/hero_hurt.wav'),
+  hero_death: require('../../assets/sounds/hero_death.wav'),
   heart_pickup: require('../../assets/sounds/heart_pickup.wav'),
   door_open: require('../../assets/sounds/door_open.wav'),
   potion_pickup: require('../../assets/sounds/potion_pickup.wav'),

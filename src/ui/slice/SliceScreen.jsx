@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, PixelRatio, Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { AppState, Image, PixelRatio, Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -15,6 +15,8 @@ import { placeDecor, tierFor } from '../../../game/tension.js';
 import { nextSliceBeat, sliceBeatById } from '../../../content/sliceBeats.js';
 import { COLS, ROWS, TILE, playfieldScale } from '../../../game/constants.js';
 import { normalize } from '../../../game/input.js';
+import { motePlace, moteVisible } from '../../../game/dust.js';
+import { HERO_FLASH_SECONDS } from '../../../game/heroDeath.js';
 import { CAMPFIRE_SECONDS, FADE_SECONDS, ROOM_FADE_SECONDS, createWorld, stepWorld } from '../../../game/sliceWorld.js';
 import { MAX_HP } from '../../../game/sliceHero.js';
 import { advance, createClock } from '../../../game/loop.js';
@@ -158,6 +160,14 @@ export function SliceScreen({ budget, onText, onFinish, resume = null }) {
   useEffect(() => {
     if (resume) setSlicePaused(true);
   }, [resume, setSlicePaused]);
+
+  useEffect(() => {
+    if (world.phase === 'dying') {
+      active.setPaused(true);
+      return;
+    }
+    if (!pausedRef.current) active.setPaused(false);
+  }, [world.phase, active.setPaused]);
 
   useEffect(() => {
     setSoundBackground(AppState.currentState !== 'active');
@@ -528,6 +538,27 @@ export function SliceScreen({ budget, onText, onFinish, resume = null }) {
             campfireFrame={fireFrame}
             decor={decor}
           />
+          {(world.dust ?? []).map((cloud) =>
+            cloud.motes.map((mote) => {
+              if (!moteVisible(cloud, mote)) return null;
+              const place = motePlace(cloud, mote);
+              const pixel = Math.round((tilePoints / 16) * pixelRatio) / pixelRatio;
+              return (
+                <View
+                  key={`dust-${cloud.id}-${mote.index}`}
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    left: snapPoints(place.x, tilePoints, pixelRatio),
+                    top: snapPoints(place.y, tilePoints, pixelRatio),
+                    width: pixel,
+                    height: pixel,
+                    backgroundColor: mote.color,
+                  }}
+                />
+              );
+            }),
+          )}
           {world.monks.map((monk) => {
             if (!monk.alive) return null;
             const frame = (monk.walk ?? 0) > 0 ? Math.floor((monk.walk ?? 0) / MONK_FRAME_SECONDS) % 4 : 0;
@@ -681,6 +712,18 @@ export function SliceScreen({ budget, onText, onFinish, resume = null }) {
               />
             </View>
           ) : null}
+          {world.phase === 'dying' && (world.deathTime ?? 0) < HERO_FLASH_SECONDS ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: snapPoints(hero.x, tilePoints, pixelRatio),
+                top: snapPoints(hero.y, tilePoints, pixelRatio),
+              }}>
+              <TileImage source={heroSprite(hero.facing, scale, walkFrame)} size={tilePoints} tint="#ffffff" />
+            </View>
+          ) : null}
+          {world.phase === 'dying' || world.phase === 'fadeOut' ? null : (
           <View
             pointerEvents="none"
             style={{
@@ -691,6 +734,30 @@ export function SliceScreen({ budget, onText, onFinish, resume = null }) {
             }}>
             <TileImage source={heroSprite(hero.facing, scale, walkFrame)} size={tilePoints} />
           </View>
+          )}
+          {(world.bones ?? []).map((bone) => {
+            const pixel = Math.round((tilePoints / 16) * pixelRatio) / pixelRatio;
+            return (
+              <View
+                key={bone.id}
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: snapPoints(bone.x, tilePoints, pixelRatio),
+                  top: snapPoints(bone.y - bone.height, tilePoints, pixelRatio),
+                  width: bone.w * pixel,
+                  height: bone.h * pixel,
+                  overflow: 'hidden',
+                }}>
+                <Image
+                  source={spriteSource(bone.id, scale)}
+                  resizeMode="stretch"
+                  fadeDuration={0}
+                  style={{ width: bone.w * pixel, height: bone.h * pixel, imageRendering: 'pixelated' }}
+                />
+              </View>
+            );
+          })}
           {hero.swordLeft > 0 ? (
             <View
               pointerEvents="none"
@@ -717,7 +784,7 @@ export function SliceScreen({ budget, onText, onFinish, resume = null }) {
               }}
             />
           ) : null}
-          {world.phase === 'play' ? null : (
+          {world.phase === 'fadeOut' || world.phase === 'fadeIn' || world.phase === 'roomOut' || world.phase === 'roomIn' ? (
             <View
               pointerEvents="none"
               style={{
@@ -730,7 +797,7 @@ export function SliceScreen({ budget, onText, onFinish, resume = null }) {
                 opacity: fadeOpacity(world.phase, world.fade),
               }}
             />
-          )}
+          ) : null}
           </Animated.View>
           {world.sign ? (
             <View
@@ -812,7 +879,7 @@ export function SliceScreen({ budget, onText, onFinish, resume = null }) {
           style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}
         />
       ) : null}
-      {active.paused && !world.runComplete ? (
+      {active.paused && world.phase !== 'dying' && !world.runComplete ? (
         <View style={overlayStyle}>
           <HudButton label="Resume" onPress={() => setSlicePaused(false)} />
           <HudButton label="Quit" onPress={onText} />

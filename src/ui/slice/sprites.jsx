@@ -212,6 +212,13 @@ export const SLICE_SPRITES = {
   archivist_walk_right_1: { 5: require('../../../assets/slice/5/archivist_walk_right_1.png'), 6: require('../../../assets/slice/6/archivist_walk_right_1.png') },
   archivist_walk_right_2: { 5: require('../../../assets/slice/5/archivist_walk_right_2.png'), 6: require('../../../assets/slice/6/archivist_walk_right_2.png') },
   archivist_walk_right_3: { 5: require('../../../assets/slice/5/archivist_walk_right_3.png'), 6: require('../../../assets/slice/6/archivist_walk_right_3.png') },
+  death_skull: { 5: require('../../../assets/slice/5/death_skull.png'), 6: require('../../../assets/slice/6/death_skull.png') },
+  death_long_h: { 5: require('../../../assets/slice/5/death_long_h.png'), 6: require('../../../assets/slice/6/death_long_h.png') },
+  death_long_v: { 5: require('../../../assets/slice/5/death_long_v.png'), 6: require('../../../assets/slice/6/death_long_v.png') },
+  death_short_h: { 5: require('../../../assets/slice/5/death_short_h.png'), 6: require('../../../assets/slice/6/death_short_h.png') },
+  death_short_v: { 5: require('../../../assets/slice/5/death_short_v.png'), 6: require('../../../assets/slice/6/death_short_v.png') },
+  death_rib_a: { 5: require('../../../assets/slice/5/death_rib_a.png'), 6: require('../../../assets/slice/6/death_rib_a.png') },
+  death_rib_b: { 5: require('../../../assets/slice/5/death_rib_b.png'), 6: require('../../../assets/slice/6/death_rib_b.png') },
 };
 
 /**

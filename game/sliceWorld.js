@@ -41,6 +41,8 @@ import {
   stepMonk,
 } from './enemies.js';
 import { ghostsFromDeaths, makeGhost, stepGhosts } from './deathGhost.js';
+import { capDust, dustFromDeaths, makeDust, stepDust } from './dust.js';
+import { HERO_DEATH_SECONDS, HERO_FLASH_SECONDS, poseBones, spawnBones } from './heroDeath.js';
 import { createSliceHero, MAX_HP, stepSliceHero } from './sliceHero.js';
 
 export const FADE_SECONDS = 0.35;
@@ -59,8 +61,8 @@ export const HEART_DROP_SECONDS = 8;
  * @typedef {import('./enemies.js').Boss} Boss
  * @typedef {import('./enemies.js').Shot} Shot
  * @typedef {import('../content/rooms.js').Cell} Cell
- * @typedef {'play' | 'fadeOut' | 'fadeIn' | 'roomOut' | 'roomIn'} Phase
- * @typedef {'swing' | 'hurt' | 'potion' | { type: 'sword_swing' } | { type: 'enemy_died', kind: 'monk' | 'archivist' | 'warden' } | { type: 'hero_hurt' } | { type: 'heart_pickup' } | { type: 'door_open' } | { type: 'potion_pickup' } | { type: 'potion_drink' }} WorldEvent
+ * @typedef {'play' | 'dying' | 'fadeOut' | 'fadeIn' | 'roomOut' | 'roomIn'} Phase
+ * @typedef {'swing' | 'hurt' | 'potion' | { type: 'sword_swing' } | { type: 'enemy_died', kind: 'monk' | 'archivist' | 'warden' } | { type: 'hero_hurt' } | { type: 'hero_died' } | { type: 'heart_pickup' } | { type: 'door_open' } | { type: 'potion_pickup' } | { type: 'potion_drink' }} WorldEvent
  * @typedef {{ x: number, y: number, age: number }} HeartPickup
  * @typedef {{
  *   hero: SliceHero,
@@ -95,6 +97,9 @@ export const HEART_DROP_SECONDS = 8;
  *   sign: string | null,
  *   campfireHold: number,
  *   ghosts: import('./deathGhost.js').DeathGhost[],
+ *   dust: import('./dust.js').DustCloud[],
+ *   bones: import('./heroDeath.js').Bone[] | null,
+ *   deathTime: number,
  * }} SliceWorld
  * @typedef {{
  *   move: { x: number, y: number } | null,
@@ -113,6 +118,7 @@ export const HEART_DROP_SECONDS = 8;
 const NO_ARCHIVISTS = /** @type {Archivist[]} */ ([]);
 const NO_INKS = /** @type {Shot[]} */ ([]);
 const NO_GHOSTS = /** @type {import('./deathGhost.js').DeathGhost[]} */ ([]);
+const NO_DUST = /** @type {import('./dust.js').DustCloud[]} */ ([]);
 
 /** Stable empty list so a room with no pickups can keep the same world object. */
 const NO_PICKUPS = /** @type {HeartPickup[]} */ ([]);
@@ -185,6 +191,9 @@ function carry(world, loaded, phase, fade, deaths) {
     heartsPickedUp: world.heartsPickedUp ?? 0,
     pickups: NO_PICKUPS,
     ghosts: NO_GHOSTS,
+    dust: NO_DUST,
+    bones: null,
+    deathTime: 0,
     archivistsKilled: world.archivistsKilled ?? 0,
     inkHitsTaken: world.inkHitsTaken ?? 0,
     nextTier: null,
@@ -244,6 +253,9 @@ export function createWorld(options = {}) {
     heartsPickedUp: options.heartsPickedUp ?? 0,
     pickups: NO_PICKUPS,
     ghosts: NO_GHOSTS,
+    dust: NO_DUST,
+    bones: null,
+    deathTime: 0,
     archivistsKilled: options.archivistsKilled ?? 0,
     inkHitsTaken: options.inkHitsTaken ?? 0,
     nextTier: null,
@@ -263,6 +275,7 @@ export function stepWorld(world, input, dtSeconds, tiles = world.tiles) {
     world = { ...world, nextRoom: input.nextRoom, nextTier: input.nextTier ?? world.nextTier ?? null };
   }
   if (world.runComplete) return { world, events: [] };
+  if (world.phase === 'dying') return stepDying(world, dtSeconds);
   if (world.phase !== 'play') return stepFade(world, dtSeconds);
   return stepPlay(world, input, dtSeconds, tiles);
 }
@@ -274,7 +287,9 @@ export function stepWorld(world, input, dtSeconds, tiles = world.tiles) {
  */
 function stepFade(world, dtSeconds) {
   const ghosts = stepGhosts(world.ghosts ?? NO_GHOSTS, dtSeconds);
-  const aged = ghosts === (world.ghosts ?? NO_GHOSTS) ? world : { ...world, ghosts };
+  let aged = ghosts === (world.ghosts ?? NO_GHOSTS) ? world : { ...world, ghosts };
+  const dust = stepDust(aged.dust ?? NO_DUST, dtSeconds);
+  if (dust !== (aged.dust ?? NO_DUST)) aged = { ...aged, dust };
   const limit = aged.phase === 'roomOut' || aged.phase === 'roomIn' ? ROOM_FADE_SECONDS : FADE_SECONDS;
   const fade = aged.fade + dtSeconds;
   if (fade < limit) return { world: { ...aged, fade }, events: [] };
@@ -315,6 +330,32 @@ function stepFade(world, dtSeconds) {
     };
   }
   return { world: { ...aged, phase: 'play', fade: 0 }, events: [] };
+}
+
+/**
+ * The hero is down. Enemies, shots, pickups, and their timers stay put.
+ * At 1.5 seconds the old respawn fade begins.
+ * @param {SliceWorld} world
+ * @param {number} dtSeconds
+ * @returns {{ world: SliceWorld, events: WorldEvent[] }}
+ */
+function stepDying(world, dtSeconds) {
+  const deathTime = (world.deathTime ?? 0) + dtSeconds;
+  const ghosts = stepGhosts(world.ghosts ?? NO_GHOSTS, dtSeconds);
+  const dust = stepDust(world.dust ?? NO_DUST, dtSeconds);
+  let bones = world.bones ?? null;
+  if (deathTime >= HERO_FLASH_SECONDS) {
+    const tBurst = deathTime - HERO_FLASH_SECONDS;
+    if (!bones) bones = spawnBones(world.hero);
+    bones = poseBones(bones, tBurst);
+  }
+  if (deathTime >= HERO_DEATH_SECONDS) {
+    return {
+      world: { ...world, phase: 'fadeOut', fade: 0, deathTime, ghosts, dust, bones },
+      events: [],
+    };
+  }
+  return { world: { ...world, deathTime, ghosts, dust, bones }, events: [] };
 }
 
 /**
@@ -510,6 +551,14 @@ function stepPlay(world, input, dtSeconds, tiles) {
   if (world.boss?.alive && boss && !boss.alive) bornGhosts.push(makeGhost(boss, 'warden'));
   if (bornGhosts.length > 0) ghosts = ghosts.concat(bornGhosts);
 
+  let dust = stepDust(world.dust ?? NO_DUST, dtSeconds);
+  const bornDust = [
+    ...dustFromDeaths(world.monks, monks, 'monk'),
+    ...dustFromDeaths(world.archivists ?? NO_ARCHIVISTS, archivists, 'archivist'),
+  ];
+  if (world.boss?.alive && boss && !boss.alive) bornDust.push(makeDust(boss, 'warden'));
+  if (bornDust.length > 0) dust = capDust(dust.concat(bornDust));
+
   const born = [
     ...heartDrops(world.monks, monks, world.rng),
     ...heartDrops(world.archivists ?? NO_ARCHIVISTS, archivists, world.rng),
@@ -529,22 +578,23 @@ function stepPlay(world, input, dtSeconds, tiles) {
       const hp = hero.hp - 1;
       const knocked = knockback(hero.x, hero.y, awayFacing(from, hero), tiles);
       hero = { ...hero, ...knocked, hp, invuln: HURT_INVULN };
-      noteHurt(events);
       if (hp <= 0) {
+        noteLethal(events);
         return {
           world: finish(
-            { ...world, pickups, archivists, inks, archivistsKilled, inkHitsTaken, ghosts },
+            { ...world, pickups, archivists, inks, archivistsKilled, inkHitsTaken, ghosts, dust },
             tickHero(hero, dtSeconds),
             monks,
             boss,
             shot,
             input,
-            'fadeOut',
+            'dying',
             events,
           ),
           events,
         };
       }
+      noteHurt(events);
     }
   }
 
@@ -555,22 +605,23 @@ function stepPlay(world, input, dtSeconds, tiles) {
       const hp = hero.hp - 1;
       const knocked = knockback(hero.x, hero.y, awayFacing(from, hero), tiles);
       hero = { ...hero, ...knocked, hp, invuln: HURT_INVULN };
-      noteHurt(events);
       if (hp <= 0) {
+        noteLethal(events);
         return {
           world: finish(
-            { ...world, pickups, archivists, inks, archivistsKilled, inkHitsTaken, ghosts },
+            { ...world, pickups, archivists, inks, archivistsKilled, inkHitsTaken, ghosts, dust },
             tickHero(hero, dtSeconds),
             monks,
             boss,
             shot,
             input,
-            'fadeOut',
+            'dying',
             events,
           ),
           events,
         };
       }
+      noteHurt(events);
     }
   }
 
@@ -591,8 +642,8 @@ function stepPlay(world, input, dtSeconds, tiles) {
       const knocked = knockback(hero.x, hero.y, awayFacing(ink, hero), tiles);
       hero = { ...hero, ...knocked, hp, invuln: HURT_INVULN };
       inkHitsTaken += 1;
-      noteHurt(events);
       if (hp <= 0) {
+        noteLethal(events);
         return {
           world: finish(
             {
@@ -603,18 +654,20 @@ function stepPlay(world, input, dtSeconds, tiles) {
               archivistsKilled,
               inkHitsTaken,
               ghosts,
+              dust,
             },
             tickHero(hero, dtSeconds),
             monks,
             boss,
             shot,
             input,
-            'fadeOut',
+            'dying',
             events,
           ),
           events,
         };
       }
+      noteHurt(events);
     }
     if (removed) inks = kept;
   }
@@ -663,6 +716,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
         archivistsKilled,
         inkHitsTaken,
         ghosts,
+        dust,
         sealed: room.sealed,
         tiles: room.tiles,
         lootTaken,
@@ -690,6 +744,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
         archivistsKilled,
         inkHitsTaken,
         ghosts,
+        dust,
         sealed: room.sealed,
         tiles: room.tiles,
         lootTaken,
@@ -727,6 +782,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
     heartsPickedUp === (world.heartsPickedUp ?? 0) &&
     pickups === (world.pickups ?? NO_PICKUPS) &&
     ghosts === (world.ghosts ?? NO_GHOSTS) &&
+    dust === (world.dust ?? NO_DUST) &&
     sign === world.sign &&
     campfireHold === world.campfireHold &&
     wrapUp === world.wrapUp
@@ -745,6 +801,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
       archivistsKilled,
       inkHitsTaken,
       ghosts,
+      dust,
       sealed,
       tiles: nextTiles,
       lootTaken,
@@ -766,7 +823,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
  * @param {Boss | null} boss
  * @param {Shot | null} shot
  * @param {WorldInput} input
- * @param {'fadeOut'} phase
+ * @param {'dying'} phase
  * @param {WorldEvent[]} events
  * @returns {SliceWorld}
  */
@@ -783,6 +840,8 @@ function finish(world, hero, monks, boss, shot, input, phase, events) {
     wrapUp: world.wrapUp || input.wrap === true,
     phase,
     fade: 0,
+    deathTime: 0,
+    bones: null,
   };
 }
 
@@ -824,6 +883,15 @@ function deathsBetween(before, after) {
 function noteHurt(events) {
   events.push('hurt');
   events.push({ type: 'hero_hurt' });
+}
+
+/**
+ * The hit that drops the last heart. The hurt sound is not played for it.
+ * @param {WorldEvent[]} events
+ */
+function noteLethal(events) {
+  events.push('hurt');
+  events.push({ type: 'hero_died' });
 }
 
 /**

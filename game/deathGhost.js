@@ -138,7 +138,7 @@ export function ditherKeeps(col, row, step) {
  * @param {{ walk?: number, phase?: string, breath?: number }} enemy
  * @param {GhostKind} kind
  */
-function frameAtDeath(enemy, kind) {
+export function frameAtDeath(enemy, kind) {
   if (kind === 'warden') {
     if (enemy.phase !== 'idle') return 0;
     return Math.floor((enemy.breath ?? 0) / WARDEN_FRAME_SECONDS) % 4;

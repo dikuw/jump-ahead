@@ -14,6 +14,7 @@ import { ARCHIVIST_HP, INK_TILES_PER_SECOND, MONK_AGGRO_TILES, assignEnemyRoles,
 import { facingFromVector, stickVector } from './input.js';
 import { advance, createClock, STEP_MS } from './loop.js';
 import { MAX_HP, createSliceHero, stepSliceHero, TILES_PER_SECOND } from './sliceHero.js';
+import { DUST_CAP, capDust, makeDust } from './dust.js';
 import { createWorld, stepWorld } from './sliceWorld.js';
 import { SLICE_BEATS, nextSliceBeat, sliceBeatById } from '../content/sliceBeats.js';
 import { createRunState, nextBeat, recordBeat } from '../engine/director.js';
@@ -205,10 +206,12 @@ test('contact costs a heart, knockback stops on a wall, and death restores three
   assert.ok(stopped.x < TILE);
 
   const dying = play({ ...createSliceHero({ col: 1, row: 1 }), hp: 1 }, [createMonk(TILE, TILE)], idle);
-  assert.equal(dying.world.phase, 'fadeOut');
+  assert.equal(dying.world.phase, 'dying');
   assert.equal(dying.world.hero.hp, 0);
   const named = { ...dying.world, roomName: 'combat_a', rng: () => 0 };
-  const restored = stepWorld(named, idle, 0.35);
+  const fading = stepWorld(named, idle, 1.5);
+  assert.equal(fading.world.phase, 'fadeOut');
+  const restored = stepWorld(fading.world, idle, 0.35);
   const spawn = ROOMS.combat_a.spawn;
   const monk = ROOMS.combat_a.monks[0];
   const door = ROOMS.combat_a.door;
@@ -547,8 +550,10 @@ test('potions heal, monk hearts drop, and both follow the room', () => {
     idle,
     1 / 60,
   );
-  assert.equal(dying.world.phase, 'fadeOut');
-  const respawned = stepWorld(dying.world, idle, 0.35);
+  assert.equal(dying.world.phase, 'dying');
+  const fading = stepWorld(dying.world, idle, 1.5);
+  assert.equal(fading.world.phase, 'fadeOut');
+  const respawned = stepWorld(fading.world, idle, 0.35);
   assert.equal(respawned.world.phase, 'fadeIn');
   assert.equal(respawned.world.hero.hp, 3);
   assert.equal(respawned.world.potions, 2);
@@ -937,8 +942,10 @@ test('an archivist keeps its distance, throws ink, and dies like a monk', () => 
     idle,
     1 / 60,
   );
-  assert.equal(dying.world.phase, 'fadeOut');
-  const back = stepWorld(dying.world, idle, 0.35);
+  assert.equal(dying.world.phase, 'dying');
+  const fading = stepWorld(dying.world, idle, 1.5);
+  assert.equal(fading.world.phase, 'fadeOut');
+  const back = stepWorld(fading.world, idle, 0.35);
   assert.equal(back.world.phase, 'fadeIn');
   assert.equal(back.world.tier, 2);
   assert.deepEqual(
@@ -1079,8 +1086,10 @@ test('hurt, hearts, the door, and potions each emit one sound', () => {
     idle,
     1 / 60,
   );
-  assert.equal(killed.world.phase, 'fadeOut');
-  assert.equal(count(killed.events, 'hero_hurt'), 1);
+  assert.equal(killed.world.phase, 'dying');
+  assert.equal(count(killed.events, 'hero_hurt'), 0);
+  assert.equal(count(killed.events, 'hero_died'), 1);
+  assert.equal(soundIdFor(killed.events.find((event) => event?.type === 'hero_died')), 'hero_death');
 
   const heart = stepWorld(
     {
@@ -1237,6 +1246,139 @@ test('a killed enemy leaves a ghost and the fight result stays the same', () => 
   const reset = stepWorld({ ...warden.world, phase: 'fadeOut', fade: 0 }, idle, 0.35);
   assert.equal(reset.world.phase, 'fadeIn');
   assert.equal(reset.world.ghosts.length, 0);
+});
+
+test('dust lingers after a death, and the hero bursts before respawn', () => {
+  const idle = { move: { x: 0, y: 0 }, attack: false };
+  const swing = { move: { x: 0, y: 0 }, attack: true };
+  const room = createWorld({ roomName: 'combat_a', rng: () => 1 });
+  const target = room.monks[0];
+  const killed = stepWorld(
+    {
+      ...room,
+      hero: {
+        ...room.hero,
+        x: target.x - TILE,
+        y: target.y,
+        facing: 'right',
+        hp: MAX_HP,
+        invuln: 0,
+        swordWait: 0,
+      },
+      monks: room.monks.map((monk, index) =>
+        index === 0 ? { ...monk, hp: 1 } : { ...monk, hp: 0, alive: false },
+      ),
+    },
+    swing,
+    1 / 60,
+  );
+  assert.equal(killed.world.dust.length, 1);
+  assert.equal(killed.world.dust[0].motes.length, 6);
+  assert.equal(killed.world.dust[0].limit, 5);
+  const dusty = stepWorld(killed.world, idle, 4.999);
+  assert.equal(dusty.world.dust.length, 1);
+  const cleared = stepWorld(dusty.world, idle, 0.002);
+  assert.equal(cleared.world.dust.length, 0);
+
+  const tiered = createWorld({ roomName: 'combat_a', tier: 2, rng: () => 1 });
+  const archivist = { ...tiered.archivists[0], x: 4 * TILE, y: 3 * TILE, hp: 1 };
+  const inked = stepWorld(
+    {
+      ...tiered,
+      hero: {
+        ...tiered.hero,
+        x: 3 * TILE,
+        y: 3 * TILE,
+        facing: 'right',
+        hp: MAX_HP,
+        invuln: 0,
+        swordWait: 0,
+      },
+      monks: tiered.monks.map((monk) => ({ ...monk, hp: 0, alive: false })),
+      archivists: [archivist],
+    },
+    swing,
+    1 / 60,
+  );
+  assert.equal(inked.world.dust.length, 1);
+  assert.equal(inked.world.dust[0].kind, 'archivist');
+  assert.equal(inked.world.dust[0].motes.length, 6);
+  assert.equal(inked.world.dust[0].limit, 5);
+
+  const bossRoom = createWorld({ roomName: 'boss', rng: () => 1 });
+  const home = bossRoom.boss;
+  const warden = stepWorld(
+    {
+      ...bossRoom,
+      hero: {
+        ...bossRoom.hero,
+        x: home.x - TILE,
+        y: home.y,
+        facing: 'right',
+        hp: MAX_HP,
+        invuln: 0,
+        swordWait: 0,
+      },
+      boss: { ...home, hp: 1 },
+    },
+    swing,
+    1 / 60,
+  );
+  assert.equal(warden.world.dust.length, 1);
+  assert.equal(warden.world.dust[0].motes.length, 14);
+  assert.equal(warden.world.dust[0].limit, 8);
+  const wardenHeld = stepWorld(warden.world, idle, 7.999);
+  assert.equal(wardenHeld.world.dust.length, 1);
+  const wardenGone = stepWorld(wardenHeld.world, idle, 0.002);
+  assert.equal(wardenGone.world.dust.length, 0);
+
+  const left = stepWorld(
+    { ...killed.world, phase: 'roomOut', fade: 0, nextRoom: 'chest' },
+    idle,
+    0.15,
+  );
+  assert.equal(left.world.roomName, 'chest');
+  assert.equal(left.world.dust.length, 0);
+
+  const piled = Array.from({ length: 5 }, () => makeDust({ x: 0, y: 0, id: 'warden' }, 'warden'));
+  const capped = capDust(piled);
+  const kept = capped.reduce((sum, cloud) => sum + cloud.motes.length, 0);
+  assert.equal(kept, DUST_CAP);
+
+  const dying = stepWorld(
+    {
+      ...bossRoom,
+      dust: killed.world.dust,
+      hero: { ...bossRoom.hero, x: home.x + TILE, y: home.y, hp: 1, invuln: 0 },
+      boss: { ...home, hp: 5, x: home.x + TILE },
+      pickups: [{ x: TILE, y: TILE, age: 1 }],
+    },
+    idle,
+    1 / 60,
+  );
+  assert.equal(dying.world.phase, 'dying');
+  assert.equal(dying.world.bones, null);
+  assert.equal(count(dying.events, 'hero_died'), 1);
+  assert.equal(count(dying.events, 'hero_hurt'), 0);
+  const flashed = stepWorld(dying.world, idle, 0.1);
+  assert.equal(flashed.world.phase, 'dying');
+  assert.equal(flashed.world.bones.length, 7);
+  const frozen = stepWorld(flashed.world, { move: { x: 1, y: 0 }, attack: true }, 1);
+  assert.equal(frozen.world.boss.x, dying.world.boss.x);
+  assert.equal(frozen.world.boss.hp, 5);
+  assert.equal(frozen.world.pickups[0].age, 1);
+  const burst = stepWorld(dying.world, idle, 1.5);
+  assert.equal(burst.world.phase, 'fadeOut');
+  assert.equal(burst.world.bones.length, 7);
+  const back = stepWorld(burst.world, idle, 0.35);
+  assert.equal(back.world.phase, 'fadeIn');
+  assert.equal(back.world.hero.hp, 3);
+  assert.equal(back.world.boss.hp, 5);
+  assert.equal(back.world.boss.alive, true);
+  assert.equal(back.world.bossDeaths, 1);
+  assert.deepEqual(back.world.bossHpAtEachDeath, [5]);
+  assert.equal(back.world.bones, null);
+  assert.equal(back.world.dust.length, 0);
 });
 
 function count(events, type) {
