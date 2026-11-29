@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, PixelRatio, Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { AppState, Image, PixelRatio, Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -7,7 +7,10 @@ import * as Haptics from 'expo-haptics';
 import { ART_CREDIT } from '../../../content/art.js';
 import { palette } from '../../../content/palette.js';
 import { soundIdFor } from '../../../content/sounds.js';
+import { BEAR_FLASH_BLINK, bearFrame } from '../../../game/bear.js';
 import { COLS, ROWS, TILE, playfieldScale } from '../../../game/constants.js';
+import { motePlace, moteVisible } from '../../../game/dust.js';
+import { HERO_FLASH_SECONDS } from '../../../game/heroDeath.js';
 import { normalize } from '../../../game/input.js';
 import { advance, createClock } from '../../../game/loop.js';
 import { beginOverworld, generateOverworld, handoffDirector, stepOverworld } from '../../../game/overworld.js';
@@ -17,9 +20,12 @@ import { styles } from '../styles.js';
 import { playSound, setSoundBackground, setSoundPaused } from '../sounds.js';
 import { useActiveClock } from '../useActiveClock.js';
 import { SliceControls } from './Controls.jsx';
+import { DeathGhostView } from './DeathGhost.jsx';
 import { OverworldLayer } from './OverworldLayer.jsx';
 import { writeSliceResume, SLICE_RESUME_VERSION } from './resume.js';
-import { TileImage, heroSprite, spriteSource } from './sprites.jsx';
+import { TileImage, bearSprite, heroSprite, spriteSource } from './sprites.jsx';
+
+let bearSoundNoted = false;
 
 const KEY_TO_DIR = {
   ArrowUp: 'up',
@@ -68,18 +74,23 @@ export function OverworldScreen({ budget, onText, onEnter, resume = null }) {
   const map = opened.world;
 
   const [state, setState] = useState(() =>
-    beginOverworld(map, resume
-      ? {
-          hp: resume.hearts,
-          potions: resume.potions,
-          potionsUsed: resume.potionsUsed,
-          screenCol: resume.screenCol,
-          screenRow: resume.screenRow,
-          x: resume.entryX,
-          y: resume.entryY,
-          facing: resume.facing,
-        }
-      : {}),
+    beginOverworld(
+      map,
+      resume
+        ? {
+            seed: opened.seed,
+            hp: resume.hearts,
+            potions: resume.potions,
+            potionsUsed: resume.potionsUsed,
+            screenCol: resume.screenCol,
+            screenRow: resume.screenRow,
+            x: resume.entryX,
+            y: resume.entryY,
+            facing: resume.facing,
+            killed: Array.isArray(resume.bearsKilled) ? resume.bearsKilled : [],
+          }
+        : { seed: opened.seed },
+    ),
   );
   const active = useActiveClock(
     resume
@@ -127,6 +138,14 @@ export function OverworldScreen({ budget, onText, onEnter, resume = null }) {
   useEffect(() => {
     if (resume) setSlicePaused(true);
   }, [resume, setSlicePaused]);
+
+  useEffect(() => {
+    if (state.phase === 'dying') {
+      active.setPaused(true);
+      return;
+    }
+    if (!pausedRef.current) active.setPaused(false);
+  }, [state.phase, active.setPaused]);
 
   useEffect(() => {
     setSoundBackground(AppState.currentState !== 'active');
@@ -205,11 +224,22 @@ export function OverworldScreen({ budget, onText, onEnter, resume = null }) {
         setWalkFrame(frame);
       }
       for (const event of events) {
+        if (
+          !bearSoundNoted &&
+          event &&
+          typeof event === 'object' &&
+          event.type === 'enemy_died' &&
+          event.kind === 'bear'
+        ) {
+          bearSoundNoted = true;
+          console.log('no sound mapped for bear');
+        }
         const sound = soundIdFor(event);
         if (sound) playSound(sound);
       }
       if (events.includes('swing')) buzz('swing');
       if (events.includes('potion')) buzz('potion');
+      if (events.includes('hurt')) buzz('hurt');
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -263,6 +293,7 @@ export function OverworldScreen({ budget, onText, onEnter, resume = null }) {
     if (enteredRef.current) return;
     const snap = snapshotRef.current();
     const current = stateRef.current;
+    if (current.phase === 'dying' || current.hero.hp < 1) return;
     void writeSliceResume({
       version: SLICE_RESUME_VERSION,
       mode: 'overworld',
@@ -283,13 +314,14 @@ export function OverworldScreen({ budget, onText, onEnter, resume = null }) {
       pausedMinutes: snap.pausedMinutes,
       wrapUp: wrapUsedRef.current,
       screensVisited: [...visitedRef.current],
+      bearsKilled: current.killed,
     });
   };
   const torchLeft = budget > 0 ? Math.max(0, (budget - active.activeMinutes) / budget) : 0;
 
   useEffect(() => {
     persistRef.current();
-  }, [state.screenCol, state.screenRow, state.potions, state.hero.hp]);
+  }, [state.screenCol, state.screenRow, state.potions, state.hero.hp, state.killed, state.phase]);
 
   if (!screen) return null;
 
@@ -357,16 +389,119 @@ export function OverworldScreen({ budget, onText, onEnter, resume = null }) {
         <View style={{ alignItems: 'center' }}>
           <View style={{ width: fieldWidth, height: fieldHeight, overflow: 'hidden', backgroundColor: palette.darkest }}>
             <OverworldLayer tiles={screen.tiles} scale={scale} tilePoints={tilePoints} />
-            <View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                left: snapPoints(hero.x, tilePoints, pixelRatio),
-                top: snapPoints(hero.y, tilePoints, pixelRatio),
-              }}>
-              <TileImage source={heroSprite(hero.facing, scale, walkFrame)} size={tilePoints} />
-            </View>
-            {hero.swordLeft > 0 ? (
+            {(state.dust ?? []).flatMap((cloud) =>
+              cloud.motes.map((mote) => {
+                if (!moteVisible(cloud, mote)) return null;
+                const place = motePlace(cloud, mote);
+                const pixel = Math.round((tilePoints / 16) * pixelRatio) / pixelRatio;
+                return (
+                  <View
+                    key={`dust-${cloud.id}-${mote.index}`}
+                    pointerEvents="none"
+                    style={{
+                      position: 'absolute',
+                      left: snapPoints(place.x, tilePoints, pixelRatio),
+                      top: snapPoints(place.y, tilePoints, pixelRatio),
+                      width: pixel,
+                      height: pixel,
+                      backgroundColor: mote.color,
+                    }}
+                  />
+                );
+              }),
+            )}
+            {(state.pickups ?? []).map((drop, index) => (
+              <View
+                key={`heart-${drop.x},${drop.y},${index}`}
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: snapPoints(drop.x, tilePoints, pixelRatio),
+                  top: snapPoints(drop.y, tilePoints, pixelRatio),
+                }}>
+                <TileImage source={spriteSource('heartFull', scale)} size={tilePoints} />
+              </View>
+            ))}
+            {(state.bears ?? []).map((bear) => {
+              if (!bear.alive) return null;
+              const frame = bearFrame(bear);
+              const source = bearSprite(bear.facing, scale, frame);
+              const telegraph =
+                bear.phase === 'flash' && Math.floor(bear.phaseTime / BEAR_FLASH_BLINK) % 2 === 0;
+              return (
+                <View
+                  key={bear.id}
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    left: snapPoints(bear.x, tilePoints, pixelRatio),
+                    top: snapPoints(bear.y, tilePoints, pixelRatio),
+                  }}>
+                  <TileImage source={source} size={tilePoints} />
+                  {telegraph || bear.flash > 0 ? (
+                    <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0 }}>
+                      <TileImage source={source} size={tilePoints} tint="#ffffff" />
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+            {(state.ghosts ?? []).map((ghost, index) => (
+              <DeathGhostView
+                key={`ghost-${index}`}
+                ghost={ghost}
+                scale={scale}
+                tilePoints={tilePoints}
+                pixelRatio={pixelRatio}
+              />
+            ))}
+            {state.phase === 'dying' && state.deathTime < HERO_FLASH_SECONDS ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: snapPoints(hero.x, tilePoints, pixelRatio),
+                  top: snapPoints(hero.y, tilePoints, pixelRatio),
+                }}>
+                <TileImage source={heroSprite(hero.facing, scale, walkFrame)} size={tilePoints} tint="#ffffff" />
+              </View>
+            ) : null}
+            {state.phase === 'dying' ? null : (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: snapPoints(hero.x, tilePoints, pixelRatio),
+                  top: snapPoints(hero.y, tilePoints, pixelRatio),
+                  opacity: hero.invuln > 0 && Math.floor(hero.invuln * 10) % 2 === 0 ? 0.25 : 1,
+                }}>
+                <TileImage source={heroSprite(hero.facing, scale, walkFrame)} size={tilePoints} />
+              </View>
+            )}
+            {(state.bones ?? []).map((bone) => {
+              const pixel = Math.round((tilePoints / 16) * pixelRatio) / pixelRatio;
+              return (
+                <View
+                  key={bone.id}
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    left: snapPoints(bone.x, tilePoints, pixelRatio),
+                    top: snapPoints(bone.y - bone.height, tilePoints, pixelRatio),
+                    width: bone.w * pixel,
+                    height: bone.h * pixel,
+                    overflow: 'hidden',
+                  }}>
+                  <Image
+                    source={spriteSource(bone.id, scale)}
+                    resizeMode="stretch"
+                    fadeDuration={0}
+                    style={{ width: bone.w * pixel, height: bone.h * pixel, imageRendering: 'pixelated' }}
+                  />
+                </View>
+              );
+            })}
+            {state.phase !== 'dying' && hero.swordLeft > 0 ? (
               <View
                 pointerEvents="none"
                 style={{
@@ -421,7 +556,7 @@ export function OverworldScreen({ budget, onText, onEnter, resume = null }) {
             <Text style={[styles.buttonText, { color: palette.ui.text }]}>Text game</Text>
           </Pressable>
         </View>
-        {active.paused && !enteredRef.current ? (
+        {active.paused && state.phase !== 'dying' && !enteredRef.current ? (
           <View style={overlayStyle}>
             <HudButton label="Resume" onPress={() => setSlicePaused(false)} />
             <HudButton label="Quit" onPress={onText} />
@@ -433,10 +568,15 @@ export function OverworldScreen({ budget, onText, onEnter, resume = null }) {
 }
 
 /**
- * @param {'swing' | 'potion'} kind
+ * @param {'swing' | 'potion' | 'hurt'} kind
  */
 function buzz(kind) {
-  const style = kind === 'potion' ? Haptics.ImpactFeedbackStyle.Light : Haptics.ImpactFeedbackStyle.Medium;
+  const style =
+    kind === 'hurt'
+      ? Haptics.ImpactFeedbackStyle.Heavy
+      : kind === 'potion'
+        ? Haptics.ImpactFeedbackStyle.Light
+        : Haptics.ImpactFeedbackStyle.Medium;
   Promise.resolve(Haptics.impactAsync(style)).catch(() => {});
 }
 

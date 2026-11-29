@@ -228,6 +228,26 @@ export const SLICE_SPRITES = {
   ow_rock: { 5: require('../../../assets/slice/5/ow_rock.png'), 6: require('../../../assets/slice/6/ow_rock.png') },
   ow_water: { 5: require('../../../assets/slice/5/ow_water.png'), 6: require('../../../assets/slice/6/ow_water.png') },
   ow_entrance: { 5: require('../../../assets/slice/5/ow_entrance.png'), 6: require('../../../assets/slice/6/ow_entrance.png') },
+  bear_down: { 5: require('../../../assets/slice/5/bear_down.png'), 6: require('../../../assets/slice/6/bear_down.png') },
+  bear_up: { 5: require('../../../assets/slice/5/bear_up.png'), 6: require('../../../assets/slice/6/bear_up.png') },
+  bear_left: { 5: require('../../../assets/slice/5/bear_left.png'), 6: require('../../../assets/slice/6/bear_left.png') },
+  bear_right: { 5: require('../../../assets/slice/5/bear_right.png'), 6: require('../../../assets/slice/6/bear_right.png') },
+  bear_walk_down_0: { 5: require('../../../assets/slice/5/bear_walk_down_0.png'), 6: require('../../../assets/slice/6/bear_walk_down_0.png') },
+  bear_walk_down_1: { 5: require('../../../assets/slice/5/bear_walk_down_1.png'), 6: require('../../../assets/slice/6/bear_walk_down_1.png') },
+  bear_walk_down_2: { 5: require('../../../assets/slice/5/bear_walk_down_2.png'), 6: require('../../../assets/slice/6/bear_walk_down_2.png') },
+  bear_walk_down_3: { 5: require('../../../assets/slice/5/bear_walk_down_3.png'), 6: require('../../../assets/slice/6/bear_walk_down_3.png') },
+  bear_walk_up_0: { 5: require('../../../assets/slice/5/bear_walk_up_0.png'), 6: require('../../../assets/slice/6/bear_walk_up_0.png') },
+  bear_walk_up_1: { 5: require('../../../assets/slice/5/bear_walk_up_1.png'), 6: require('../../../assets/slice/6/bear_walk_up_1.png') },
+  bear_walk_up_2: { 5: require('../../../assets/slice/5/bear_walk_up_2.png'), 6: require('../../../assets/slice/6/bear_walk_up_2.png') },
+  bear_walk_up_3: { 5: require('../../../assets/slice/5/bear_walk_up_3.png'), 6: require('../../../assets/slice/6/bear_walk_up_3.png') },
+  bear_walk_left_0: { 5: require('../../../assets/slice/5/bear_walk_left_0.png'), 6: require('../../../assets/slice/6/bear_walk_left_0.png') },
+  bear_walk_left_1: { 5: require('../../../assets/slice/5/bear_walk_left_1.png'), 6: require('../../../assets/slice/6/bear_walk_left_1.png') },
+  bear_walk_left_2: { 5: require('../../../assets/slice/5/bear_walk_left_2.png'), 6: require('../../../assets/slice/6/bear_walk_left_2.png') },
+  bear_walk_left_3: { 5: require('../../../assets/slice/5/bear_walk_left_3.png'), 6: require('../../../assets/slice/6/bear_walk_left_3.png') },
+  bear_walk_right_0: { 5: require('../../../assets/slice/5/bear_walk_right_0.png'), 6: require('../../../assets/slice/6/bear_walk_right_0.png') },
+  bear_walk_right_1: { 5: require('../../../assets/slice/5/bear_walk_right_1.png'), 6: require('../../../assets/slice/6/bear_walk_right_1.png') },
+  bear_walk_right_2: { 5: require('../../../assets/slice/5/bear_walk_right_2.png'), 6: require('../../../assets/slice/6/bear_walk_right_2.png') },
+  bear_walk_right_3: { 5: require('../../../assets/slice/5/bear_walk_right_3.png'), 6: require('../../../assets/slice/6/bear_walk_right_3.png') },
 };
 
 /**
@@ -283,6 +303,20 @@ export function archivistSprite(facing, k, frame = 0) {
     facing === 'up' || facing === 'down' || facing === 'left' || facing === 'right' ? facing : 'down';
   const index = ((frame % 4) + 4) % 4;
   return spriteSource(`archivist_walk_${key}_${index}`, k);
+}
+
+/**
+ * The still is the idle frame. A negative frame selects it.
+ * Walk frames are the strip, and only while the bear is moving.
+ * @param {string} facing
+ * @param {number} k
+ * @param {number} [frame]
+ */
+export function bearSprite(facing, k, frame = -1) {
+  const key = facing === 'up' || facing === 'down' || facing === 'left' || facing === 'right' ? facing : 'down';
+  if (frame < 0) return spriteSource(`bear_${key}`, k);
+  const index = ((frame % 4) + 4) % 4;
+  return spriteSource(`bear_walk_${key}_${index}`, k);
 }
 
 /**

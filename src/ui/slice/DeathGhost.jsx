@@ -2,7 +2,7 @@ import { Image, View } from 'react-native';
 
 import { ditherKeeps, ghostVisual } from '../../../game/deathGhost.js';
 import { TILE } from '../../../game/constants.js';
-import { TileImage, archivistSprite, monkSprite, wardenSprite } from './sprites.jsx';
+import { TileImage, archivistSprite, bearSprite, monkSprite, wardenSprite } from './sprites.jsx';
 
 /**
  * The killed enemy, drawn again for a fraction of a second.
@@ -16,7 +16,9 @@ import { TileImage, archivistSprite, monkSprite, wardenSprite } from './sprites.
  */
 export function DeathGhostView({ ghost, scale, tilePoints, pixelRatio }) {
   const source = spriteFor(ghost, scale);
-  const look = ghostVisual(ghost.age, ghost.kind === 'warden' || ghost.kind === 'archivist' ? ghost.kind : 'monk');
+  const kind =
+    ghost.kind === 'warden' || ghost.kind === 'archivist' || ghost.kind === 'bear' ? ghost.kind : 'monk';
+  const look = ghostVisual(ghost.age, kind);
   const left = snapPoints(ghost.x, tilePoints, pixelRatio);
   const top = snapPoints(ghost.y, tilePoints, pixelRatio);
   if (look.phase === 'flash') {
@@ -76,6 +78,7 @@ export function DeathGhostView({ ghost, scale, tilePoints, pixelRatio }) {
 function spriteFor(ghost, scale) {
   if (ghost.kind === 'warden') return wardenSprite(ghost.facing, scale, ghost.frame);
   if (ghost.kind === 'archivist') return archivistSprite(ghost.facing, scale, ghost.frame);
+  if (ghost.kind === 'bear') return bearSprite(ghost.facing, scale, ghost.frame);
   return monkSprite(ghost.facing, scale, ghost.frame);
 }
 

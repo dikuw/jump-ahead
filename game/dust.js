@@ -10,7 +10,7 @@ import { dustColors } from '../content/deathColors.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
 import { frameAtDeath } from './deathGhost.js';
 
-/** @typedef {'monk' | 'archivist' | 'warden'} DustKind */
+/** @typedef {'monk' | 'archivist' | 'warden' | 'bear'} DustKind */
 /**
  * @typedef {{
  *   index: number,

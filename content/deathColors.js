@@ -54,6 +54,26 @@ export const DEATH_COLORS = {
   warden_right_1: ['#8c8c88', '#5a5a58'],
   warden_right_2: ['#5a5a58', '#8c8c88'],
   warden_right_3: ['#8c8c88', '#5a5a58'],
+  bear_down_still: ['#885010', '#503000'],
+  bear_down_0: ['#885010', '#503000'],
+  bear_down_1: ['#885010', '#503000'],
+  bear_down_2: ['#885010', '#503000'],
+  bear_down_3: ['#885010', '#503000'],
+  bear_up_still: ['#885010', '#503000'],
+  bear_up_0: ['#885010', '#503000'],
+  bear_up_1: ['#885010', '#503000'],
+  bear_up_2: ['#885010', '#503000'],
+  bear_up_3: ['#885010', '#503000'],
+  bear_left_still: ['#885010', '#503000'],
+  bear_left_0: ['#885010', '#503000'],
+  bear_left_1: ['#885010', '#503000'],
+  bear_left_2: ['#885010', '#503000'],
+  bear_left_3: ['#885010', '#503000'],
+  bear_right_still: ['#885010', '#503000'],
+  bear_right_0: ['#885010', '#503000'],
+  bear_right_1: ['#885010', '#503000'],
+  bear_right_2: ['#885010', '#503000'],
+  bear_right_3: ['#885010', '#503000'],
 };
 
 /**
@@ -63,6 +83,10 @@ export const DEATH_COLORS = {
  * @returns {[string, string]}
  */
 export function dustColors(kind, facing, frame) {
+  if (frame < 0) {
+    const still = DEATH_COLORS[`${kind}_${facing}_still`] ?? DEATH_COLORS[`${kind}_down_still`];
+    if (still) return still;
+  }
   const key = `${kind}_${facing}_${((frame % 4) + 4) % 4}`;
   const found = DEATH_COLORS[key] ?? DEATH_COLORS[`${kind}_down_0`];
   if (!found) return ['#ffffff', '#ffffff'];

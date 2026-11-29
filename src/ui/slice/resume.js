@@ -152,7 +152,9 @@ function parseOverworld(saved) {
   if (typeof saved.wrapUp !== 'boolean') return null;
   if (!Array.isArray(saved.screensVisited)) return null;
   if (!saved.screensVisited.every((item) => typeof item === 'string')) return null;
-  return saved;
+  const bearsKilled = saved.bearsKilled == null ? [] : saved.bearsKilled;
+  if (!Array.isArray(bearsKilled) || !bearsKilled.every((item) => typeof item === 'string')) return null;
+  return { ...saved, bearsKilled };
 }
 
 /**
