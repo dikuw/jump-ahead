@@ -25,6 +25,7 @@ import { styles } from '../styles.js';
 import { playSound, setSoundBackground, setSoundPaused } from '../sounds.js';
 import { useActiveClock } from '../useActiveClock.js';
 import { SliceControls } from './Controls.jsx';
+import { DeathGhostView } from './DeathGhost.jsx';
 import { clearSliceResume, writeSliceResume, SLICE_RESUME_VERSION } from './resume.js';
 import { RoomLayer } from './RoomLayer.jsx';
 import { TileImage, archivistSprite, heroSprite, monkSprite, spriteSource, wardenSprite } from './sprites.jsx';
@@ -549,6 +550,17 @@ export function SliceScreen({ budget, onText, onFinish, resume = null }) {
             </View>
           );
           })}
+          {(world.ghosts ?? []).map((ghost, index) =>
+            ghost.kind === 'monk' ? (
+              <DeathGhostView
+                key={`ghost-monk-${index}`}
+                ghost={ghost}
+                scale={scale}
+                tilePoints={tilePoints}
+                pixelRatio={pixelRatio}
+              />
+            ) : null,
+          )}
           {(world.archivists ?? []).map((archivist) => {
             if (!archivist.alive) return null;
             const winding = archivist.phase === 'telegraph';
@@ -576,6 +588,17 @@ export function SliceScreen({ budget, onText, onFinish, resume = null }) {
               </View>
             );
           })}
+          {(world.ghosts ?? []).map((ghost, index) =>
+            ghost.kind === 'archivist' ? (
+              <DeathGhostView
+                key={`ghost-archivist-${index}`}
+                ghost={ghost}
+                scale={scale}
+                tilePoints={tilePoints}
+                pixelRatio={pixelRatio}
+              />
+            ) : null,
+          )}
           {boss?.alive ? (
             <View
               pointerEvents="none"
@@ -592,6 +615,17 @@ export function SliceScreen({ budget, onText, onFinish, resume = null }) {
               ) : null}
             </View>
           ) : null}
+          {(world.ghosts ?? []).map((ghost, index) =>
+            ghost.kind === 'warden' ? (
+              <DeathGhostView
+                key={`ghost-warden-${index}`}
+                ghost={ghost}
+                scale={scale}
+                tilePoints={tilePoints}
+                pixelRatio={pixelRatio}
+              />
+            ) : null,
+          )}
           {(world.pickups ?? []).map((drop, index) => (
             <View
               key={`${drop.x},${drop.y},${index}`}

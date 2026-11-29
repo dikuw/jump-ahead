@@ -1163,6 +1163,82 @@ test('hurt, hearts, the door, and potions each emit one sound', () => {
   assert.equal(count(empty.events, 'potion_drink'), 0);
 });
 
+test('a killed enemy leaves a ghost and the fight result stays the same', () => {
+  const idle = { move: { x: 0, y: 0 }, attack: false };
+  const swing = { move: { x: 0, y: 0 }, attack: true };
+  const room = createWorld({ roomName: 'combat_a', rng: () => 0 });
+  const door = ROOMS.combat_a.door;
+  const target = room.monks[0];
+  const killed = stepWorld(
+    {
+      ...room,
+      hero: {
+        ...room.hero,
+        x: target.x - TILE,
+        y: target.y,
+        facing: 'right',
+        hp: MAX_HP,
+        invuln: 0,
+        swordWait: 0,
+      },
+      monks: room.monks.map((monk, index) =>
+        index === 0 ? { ...monk, hp: 1 } : { ...monk, hp: 0, alive: false },
+      ),
+    },
+    swing,
+    1 / 60,
+  );
+  assert.equal(killed.world.ghosts.length, 1);
+  assert.equal(killed.world.ghosts[0].kind, 'monk');
+  assert.equal(killed.world.ghosts[0].age, 0);
+  assert.equal(killed.world.monks.length, room.monks.length);
+  assert.equal(killed.world.monks[0].alive, false);
+  assert.equal(killed.world.pickups.length, 1);
+  assert.equal(killed.world.tiles[door.row][door.col], 'doorOpen');
+  assert.equal(count(killed.events, 'enemy_died'), 1);
+
+  const held = stepWorld(killed.world, idle, 0.299);
+  assert.equal(held.world.ghosts.length, 1);
+  assert.equal(held.world.monks[0].alive, false);
+  assert.equal(held.world.pickups.length, 1);
+  assert.equal(held.world.tiles[door.row][door.col], 'doorOpen');
+  const gone = stepWorld(held.world, idle, 0.002);
+  assert.equal(gone.world.ghosts.length, 0);
+
+  const bossRoom = createWorld({ roomName: 'boss', rng: () => 0 });
+  const bossDoor = ROOMS.boss.door;
+  const warden = stepWorld(
+    {
+      ...bossRoom,
+      hero: {
+        ...bossRoom.hero,
+        x: bossRoom.boss.x - TILE,
+        y: bossRoom.boss.y,
+        facing: 'right',
+        hp: MAX_HP,
+        invuln: 0,
+        swordWait: 0,
+      },
+      boss: { ...bossRoom.boss, hp: 1 },
+    },
+    swing,
+    1 / 60,
+  );
+  assert.equal(warden.world.ghosts.length, 1);
+  assert.equal(warden.world.ghosts[0].kind, 'warden');
+  assert.equal(warden.world.boss.alive, false);
+  assert.equal(warden.world.pickups.length, 0);
+  assert.equal(warden.world.tiles[bossDoor.row][bossDoor.col], 'doorOpen');
+  const wardenHeld = stepWorld(warden.world, idle, 0.599);
+  assert.equal(wardenHeld.world.ghosts.length, 1);
+  const wardenGone = stepWorld(wardenHeld.world, idle, 0.002);
+  assert.equal(wardenGone.world.ghosts.length, 0);
+
+  const reset = stepWorld({ ...warden.world, phase: 'fadeOut', fade: 0 }, idle, 0.35);
+  assert.equal(reset.world.phase, 'fadeIn');
+  assert.equal(reset.world.ghosts.length, 0);
+});
+
 function count(events, type) {
   return events.filter((event) => event?.type === type).length;
 }

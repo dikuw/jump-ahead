@@ -40,6 +40,7 @@ import {
   stepBoss,
   stepMonk,
 } from './enemies.js';
+import { ghostsFromDeaths, makeGhost, stepGhosts } from './deathGhost.js';
 import { createSliceHero, MAX_HP, stepSliceHero } from './sliceHero.js';
 
 export const FADE_SECONDS = 0.35;
@@ -93,6 +94,7 @@ export const HEART_DROP_SECONDS = 8;
  *   runComplete: boolean,
  *   sign: string | null,
  *   campfireHold: number,
+ *   ghosts: import('./deathGhost.js').DeathGhost[],
  * }} SliceWorld
  * @typedef {{
  *   move: { x: number, y: number } | null,
@@ -110,6 +112,7 @@ export const HEART_DROP_SECONDS = 8;
 /** Stable empty lists so an idle room can keep the same world object. */
 const NO_ARCHIVISTS = /** @type {Archivist[]} */ ([]);
 const NO_INKS = /** @type {Shot[]} */ ([]);
+const NO_GHOSTS = /** @type {import('./deathGhost.js').DeathGhost[]} */ ([]);
 
 /** Stable empty list so a room with no pickups can keep the same world object. */
 const NO_PICKUPS = /** @type {HeartPickup[]} */ ([]);
@@ -181,6 +184,7 @@ function carry(world, loaded, phase, fade, deaths) {
     potionsUsed: world.potionsUsed ?? 0,
     heartsPickedUp: world.heartsPickedUp ?? 0,
     pickups: NO_PICKUPS,
+    ghosts: NO_GHOSTS,
     archivistsKilled: world.archivistsKilled ?? 0,
     inkHitsTaken: world.inkHitsTaken ?? 0,
     nextTier: null,
@@ -239,6 +243,7 @@ export function createWorld(options = {}) {
     potionsUsed: options.potionsUsed ?? 0,
     heartsPickedUp: options.heartsPickedUp ?? 0,
     pickups: NO_PICKUPS,
+    ghosts: NO_GHOSTS,
     archivistsKilled: options.archivistsKilled ?? 0,
     inkHitsTaken: options.inkHitsTaken ?? 0,
     nextTier: null,
@@ -268,46 +273,48 @@ export function stepWorld(world, input, dtSeconds, tiles = world.tiles) {
  * @returns {{ world: SliceWorld, events: WorldEvent[] }}
  */
 function stepFade(world, dtSeconds) {
-  const limit = world.phase === 'roomOut' || world.phase === 'roomIn' ? ROOM_FADE_SECONDS : FADE_SECONDS;
-  const fade = world.fade + dtSeconds;
-  if (fade < limit) return { world: { ...world, fade }, events: [] };
-  if (world.phase === 'fadeOut') {
-    const boss = world.roomName === 'boss' ? world.boss : null;
+  const ghosts = stepGhosts(world.ghosts ?? NO_GHOSTS, dtSeconds);
+  const aged = ghosts === (world.ghosts ?? NO_GHOSTS) ? world : { ...world, ghosts };
+  const limit = aged.phase === 'roomOut' || aged.phase === 'roomIn' ? ROOM_FADE_SECONDS : FADE_SECONDS;
+  const fade = aged.fade + dtSeconds;
+  if (fade < limit) return { world: { ...aged, fade }, events: [] };
+  if (aged.phase === 'fadeOut') {
+    const boss = aged.roomName === 'boss' ? aged.boss : null;
     const died =
       boss && boss.alive
         ? {
-            ...world,
-            bossDeaths: (world.bossDeaths ?? 0) + 1,
-            bossHpAtEachDeath: [...(world.bossHpAtEachDeath ?? []), boss.hp],
+            ...aged,
+            bossDeaths: (aged.bossDeaths ?? 0) + 1,
+            bossHpAtEachDeath: [...(aged.bossHpAtEachDeath ?? []), boss.hp],
           }
-        : world;
+        : aged;
     return {
       world: carry(
         died,
-        loadRoom(world.roomName, world.rng, RESPAWN_HP, world.lootTaken, boss ? boss.hp : null, world.tier ?? 0),
+        loadRoom(aged.roomName, aged.rng, RESPAWN_HP, aged.lootTaken, boss ? boss.hp : null, aged.tier ?? 0),
         'fadeIn',
         0,
-        world.deaths + 1,
+        aged.deaths + 1,
       ),
       events: [],
     };
   }
-  if (world.phase === 'roomOut') {
-    if (!world.nextRoom) {
-      return { world: { ...world, fade: Math.min(fade, limit) }, events: [] };
+  if (aged.phase === 'roomOut') {
+    if (!aged.nextRoom) {
+      return { world: { ...aged, fade: Math.min(fade, limit) }, events: [] };
     }
     return {
       world: carry(
-        world,
-        loadRoom(world.nextRoom, world.rng, world.hero.hp, world.lootTaken, null, world.nextTier ?? 0),
+        aged,
+        loadRoom(aged.nextRoom, aged.rng, aged.hero.hp, aged.lootTaken, null, aged.nextTier ?? 0),
         'roomIn',
         0,
-        world.deaths,
+        aged.deaths,
       ),
       events: [],
     };
   }
-  return { world: { ...world, phase: 'play', fade: 0 }, events: [] };
+  return { world: { ...aged, phase: 'play', fade: 0 }, events: [] };
 }
 
 /**
@@ -495,6 +502,14 @@ function stepPlay(world, input, dtSeconds, tiles) {
   events.push(...diedEvents(world.archivists ?? NO_ARCHIVISTS, archivists, 'archivist'));
   if (world.boss?.alive && boss && !boss.alive) events.push({ type: 'enemy_died', kind: 'warden' });
 
+  let ghosts = stepGhosts(world.ghosts ?? NO_GHOSTS, dtSeconds);
+  const bornGhosts = [
+    ...ghostsFromDeaths(world.monks, monks, 'monk'),
+    ...ghostsFromDeaths(world.archivists ?? NO_ARCHIVISTS, archivists, 'archivist'),
+  ];
+  if (world.boss?.alive && boss && !boss.alive) bornGhosts.push(makeGhost(boss, 'warden'));
+  if (bornGhosts.length > 0) ghosts = ghosts.concat(bornGhosts);
+
   const born = [
     ...heartDrops(world.monks, monks, world.rng),
     ...heartDrops(world.archivists ?? NO_ARCHIVISTS, archivists, world.rng),
@@ -518,7 +533,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
       if (hp <= 0) {
         return {
           world: finish(
-            { ...world, pickups, archivists, inks, archivistsKilled, inkHitsTaken },
+            { ...world, pickups, archivists, inks, archivistsKilled, inkHitsTaken, ghosts },
             tickHero(hero, dtSeconds),
             monks,
             boss,
@@ -544,7 +559,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
       if (hp <= 0) {
         return {
           world: finish(
-            { ...world, pickups, archivists, inks, archivistsKilled, inkHitsTaken },
+            { ...world, pickups, archivists, inks, archivistsKilled, inkHitsTaken, ghosts },
             tickHero(hero, dtSeconds),
             monks,
             boss,
@@ -587,6 +602,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
               inks: kept.concat(inks.slice(index + 1)),
               archivistsKilled,
               inkHitsTaken,
+              ghosts,
             },
             tickHero(hero, dtSeconds),
             monks,
@@ -646,6 +662,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
         inks,
         archivistsKilled,
         inkHitsTaken,
+        ghosts,
         sealed: room.sealed,
         tiles: room.tiles,
         lootTaken,
@@ -672,6 +689,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
         inks,
         archivistsKilled,
         inkHitsTaken,
+        ghosts,
         sealed: room.sealed,
         tiles: room.tiles,
         lootTaken,
@@ -708,6 +726,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
     potionsUsed === (world.potionsUsed ?? 0) &&
     heartsPickedUp === (world.heartsPickedUp ?? 0) &&
     pickups === (world.pickups ?? NO_PICKUPS) &&
+    ghosts === (world.ghosts ?? NO_GHOSTS) &&
     sign === world.sign &&
     campfireHold === world.campfireHold &&
     wrapUp === world.wrapUp
@@ -725,6 +744,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
       inks,
       archivistsKilled,
       inkHitsTaken,
+      ghosts,
       sealed,
       tiles: nextTiles,
       lootTaken,
