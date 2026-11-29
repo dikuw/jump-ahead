@@ -7,7 +7,7 @@ import * as Haptics from 'expo-haptics';
 import { ART_CREDIT } from '../../../content/art.js';
 import { palette } from '../../../content/palette.js';
 import { soundIdFor } from '../../../content/sounds.js';
-import { BEAR_FLASH_BLINK, bearFrame } from '../../../game/bear.js';
+import { BEAR_FLASH_BLINK, bearFrame, bearSpawns } from '../../../game/bear.js';
 import { COLS, ROWS, TILE, playfieldScale } from '../../../game/constants.js';
 import { motePlace, moteVisible } from '../../../game/dust.js';
 import { HERO_FLASH_SECONDS } from '../../../game/heroDeath.js';
@@ -48,11 +48,12 @@ const SWORD_TURN = {
  * @param {{
  *   budget: number,
  *   onText: () => void,
+ *   onQuit: () => void,
  *   onEnter: (handoff: object) => void,
  *   resume?: Record<string, any> | null,
  * }} props
  */
-export function OverworldScreen({ budget, onText, onEnter, resume = null }) {
+export function OverworldScreen({ budget, onText, onQuit, onEnter, resume = null }) {
   const { width } = useWindowDimensions();
   const pixelRatio = PixelRatio.get();
   const scale = playfieldScale(Math.round(width * pixelRatio));
@@ -68,7 +69,9 @@ export function OverworldScreen({ budget, onText, onEnter, resume = null }) {
   if (!session.current) {
     const seed = resume ? /** @type {number} */ (resume.seed) : (Math.floor(Math.random() * 0x100000000) >>> 0);
     const startedAt = resume ? /** @type {string} */ (resume.startedAt) : new Date().toISOString();
-    session.current = { seed, startedAt, world: generateOverworld(seed, budget) };
+    const world = generateOverworld(seed, budget);
+    session.current = { seed, startedAt, world };
+    logOverworldBears(seed, world);
   }
   const opened = session.current;
   const map = opened.world;
@@ -559,12 +562,30 @@ export function OverworldScreen({ budget, onText, onEnter, resume = null }) {
         {active.paused && state.phase !== 'dying' && !enteredRef.current ? (
           <View style={overlayStyle}>
             <HudButton label="Resume" onPress={() => setSlicePaused(false)} />
-            <HudButton label="Quit" onPress={onText} />
+            <HudButton label="Quit" onPress={onQuit} />
           </View>
         ) : null}
       </SafeAreaView>
     </GestureHandlerRootView>
   );
+}
+
+/**
+ * One console line per screen, so a 10-minute run shows where the bears are.
+ * @param {number} seed
+ * @param {import('../../../game/overworld.js').Overworld} world
+ */
+function logOverworldBears(seed, world) {
+  const spawns = bearSpawns(world, seed);
+  const lines = [`overworld seed ${seed} grid ${world.width}x${world.height}`];
+  for (let row = 0; row < world.screens.length; row += 1) {
+    const line = world.screens[row] ?? [];
+    for (let col = 0; col < line.length; col += 1) {
+      const tile = spawns[`${col},${row}`];
+      lines.push(tile ? `screen ${col},${row} bears 1 at ${tile.col},${tile.row}` : `screen ${col},${row} bears 0`);
+    }
+  }
+  console.log(lines.join('\n'));
 }
 
 /**

@@ -125,7 +125,39 @@ export function bearSpawns(world, seed) {
       out[key] = authoredSpawn(seed, screen);
     }
   }
+  ensureOneBear(world, seed, out);
   return out;
+}
+
+/**
+ * A 25% roll can miss every screen. One legal tile is then placed so the
+ * walk is not empty. The 4-tile clearance is unchanged.
+ * @param {BearWorld} world
+ * @param {number} seed
+ * @param {Record<string, { col: number, row: number } | null>} out
+ */
+function ensureOneBear(world, seed, out) {
+  for (const tile of Object.values(out)) {
+    if (tile) return;
+  }
+  const rng = mulberry32(mixSeed(seed, 'bear-one'));
+  /** @type {{ col: number, row: number, legal: { col: number, row: number }[] }[]} */
+  const choices = [];
+  for (let row = 0; row < world.screens.length; row += 1) {
+    const line = world.screens[row] ?? [];
+    for (let col = 0; col < line.length; col += 1) {
+      const screen = line[col];
+      if (!screen || (col === world.start.col && row === world.start.row)) continue;
+      const legal = legalTiles(screen);
+      if (legal.length > 0) choices.push({ col, row, legal });
+    }
+  }
+  if (choices.length === 0) return;
+  const picked = choices[Math.floor(rng() * choices.length)];
+  if (!picked) return;
+  const tile = picked.legal[Math.floor(rng() * picked.legal.length)];
+  if (!tile) return;
+  out[bearScreenKey(picked.col, picked.row)] = tile;
 }
 
 /**

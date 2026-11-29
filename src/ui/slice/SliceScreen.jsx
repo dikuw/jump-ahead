@@ -63,12 +63,13 @@ const SWORD_TURN = {
  * @param {{
  *   budget: number,
  *   onText: () => void,
+ *   onQuit: () => void,
  *   onFinish: (log: object) => void,
  *   resume?: Record<string, any> | null,
  *   handoff?: Record<string, any> | null,
  * }} props
  */
-export function SliceScreen({ budget, onText, onFinish, resume = null, handoff = null }) {
+export function SliceScreen({ budget, onText, onQuit, onFinish, resume = null, handoff = null }) {
   const { width } = useWindowDimensions();
   const pixelRatio = PixelRatio.get();
   const scale = playfieldScale(Math.round(width * pixelRatio));
@@ -917,7 +918,7 @@ export function SliceScreen({ budget, onText, onFinish, resume = null, handoff =
       {active.paused && world.phase !== 'dying' && !world.runComplete ? (
         <View style={overlayStyle}>
           <HudButton label="Resume" onPress={() => setSlicePaused(false)} />
-          <HudButton label="Quit" onPress={onText} />
+          <HudButton label="Quit" onPress={onQuit} />
         </View>
       ) : null}
     </SafeAreaView>

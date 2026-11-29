@@ -7,7 +7,8 @@ import { RunScreen } from '../ui/RunScreen.jsx';
 import { OverworldScreen } from '../ui/slice/OverworldScreen.jsx';
 import { SliceScreen } from '../ui/slice/SliceScreen.jsx';
 import { SliceStart } from '../ui/slice/SliceStart.jsx';
-import { loadSliceResume } from '../ui/slice/resume.js';
+import { sliceLaunch } from '../../game/sliceSave.js';
+import { abandonSliceRun, allowSliceResume, loadSliceResume } from '../ui/slice/resume.js';
 import { StartScreen } from '../ui/StartScreen.jsx';
 
 export default function App() {
@@ -75,6 +76,7 @@ export default function App() {
           {sliceChecking ? null : (
             <SliceStart
               onStart={(minutes) => {
+                allowSliceResume();
                 setResume(null);
                 setSliceBudget(minutes);
               }}
@@ -83,21 +85,33 @@ export default function App() {
         </View>
       );
     }
-    const dungeonResume = resume && resume.mode !== 'overworld' ? resume : null;
-    if (handoff || dungeonResume) {
+    const launch = sliceLaunch(resume);
+    const quit = () => {
+      void abandonSliceRun().then(() => {
+        setMode('slice');
+        setSliceBudget(null);
+        setResume(null);
+        setHandoff(null);
+        setSliceLog(null);
+        setSliceChecking(false);
+      });
+    };
+    const leaveForText = () => {
+      setMode('text');
+      setSliceBudget(null);
+      setResume(null);
+      setHandoff(null);
+      setSliceChecking(true);
+    };
+    if (handoff || launch === 'dungeon') {
       return (
         <View style={{ flex: 1, backgroundColor: '#141311' }}>
           <SliceScreen
             budget={sliceBudget}
-            resume={dungeonResume}
+            resume={launch === 'dungeon' ? resume : null}
             handoff={handoff}
-            onText={() => {
-              setMode('text');
-              setSliceBudget(null);
-              setResume(null);
-              setHandoff(null);
-              setSliceChecking(true);
-            }}
+            onText={leaveForText}
+            onQuit={quit}
             onFinish={(nextLog) => {
               setSliceLog(nextLog);
               refresh();
@@ -110,14 +124,9 @@ export default function App() {
       <View style={{ flex: 1, backgroundColor: '#141311' }}>
         <OverworldScreen
           budget={sliceBudget}
-          resume={resume}
-          onText={() => {
-            setMode('text');
-            setSliceBudget(null);
-            setResume(null);
-            setHandoff(null);
-            setSliceChecking(true);
-          }}
+          resume={launch === 'overworld' ? resume : null}
+          onText={leaveForText}
+          onQuit={quit}
           onEnter={(next) => {
             setResume(null);
             setHandoff(next);

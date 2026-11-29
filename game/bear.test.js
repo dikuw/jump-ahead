@@ -83,6 +83,19 @@ test('bear spawns are deterministic, skip the start, and stay clear of gaps and 
   assert.ok(rate > 0.18 && rate < 0.32, `bear rate ${rate}`);
 });
 
+test('seeds 1 to 50 have a bear on every grid besides the start screen', () => {
+  for (const budget of Object.keys(OVERWORLD_GRIDS).map(Number)) {
+    for (let seed = 1; seed <= 50; seed += 1) {
+      const world = generateOverworld(seed, budget);
+      const spawns = bearSpawns(world, seed);
+      const bears = Object.entries(spawns).filter(([, tile]) => tile);
+      assert.ok(bears.length > 0, `budget ${budget} seed ${seed} has no bear`);
+      const startKey = bearScreenKey(world.start.col, world.start.row);
+      assert.equal(spawns[startKey], null);
+    }
+  }
+});
+
 test('a bear ignores the hero past 6 tiles, walks at 0.8, and lunges 1.5 tiles', () => {
   const tiles = openGrass();
   const home = { x: 48, y: 80, ...idleBear() };
