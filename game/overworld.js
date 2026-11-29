@@ -14,6 +14,7 @@ import { createRunState, recordBeat } from '../engine/director.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
 import { bearForEntry, stepBear } from './bear.js';
 import { lizardBodyRect, lizardForEntry, stepLizard } from './lizard.js';
+import { SPIDER_HEART_DROP_CHANCE, spiderBodyRect, spiderForEntry, stepSpider } from './spider.js';
 import {
   FLASH_SECONDS,
   HURT_INVULN,
@@ -92,8 +93,10 @@ const BLOCKERS = ['ow_tree', 'ow_bush', 'ow_rock'];
  *   seed: number,
  *   killed: string[],
  *   lizardsKilled: string[],
+ *   spidersKilled: string[],
  *   bears: import('./bear.js').Bear[],
  *   lizards: import('./lizard.js').Lizard[],
+ *   spiders: import('./spider.js').Spider[],
  *   pickups: import('./sliceWorld.js').HeartPickup[],
  *   ghosts: import('./deathGhost.js').DeathGhost[],
  *   dust: import('./dust.js').DustCloud[],
@@ -107,10 +110,14 @@ const BLOCKERS = ['ow_tree', 'ow_bush', 'ow_rock'];
 const NO_BEARS = [];
 /** @type {import('./lizard.js').Lizard[]} */
 const NO_LIZARDS = [];
+/** @type {import('./spider.js').Spider[]} */
+const NO_SPIDERS = [];
 /** @type {string[]} */
 const NO_KILLED = [];
 /** @type {string[]} */
 const NO_LIZARD_KILLS = [];
+/** @type {string[]} */
+const NO_SPIDER_KILLS = [];
 /** @type {import('./sliceWorld.js').HeartPickup[]} */
 const NO_PICKUPS = [];
 /** @type {import('./deathGhost.js').DeathGhost[]} */
@@ -178,6 +185,7 @@ export function generateOverworld(seed, budgetMinutes) {
  *   seed?: number,
  *   killed?: string[],
  *   lizardsKilled?: string[],
+ *   spidersKilled?: string[],
  * }} [options]
  * @returns {OverworldState}
  */
@@ -195,7 +203,9 @@ export function beginOverworld(world, options = {}) {
   const seed = options.seed ?? 0;
   const killed = options.killed ? options.killed.slice() : NO_KILLED;
   const lizardsKilled = options.lizardsKilled ? options.lizardsKilled.slice() : NO_LIZARD_KILLS;
+  const spidersKilled = options.spidersKilled ? options.spidersKilled.slice() : NO_SPIDER_KILLS;
   const bears = arrivedBears(world, seed, screenCol, screenRow, entry, killed);
+  const lizards = arrivedLizards(world, seed, screenCol, screenRow, entry, lizardsKilled, bears);
   return {
     hero,
     screenCol,
@@ -207,8 +217,10 @@ export function beginOverworld(world, options = {}) {
     seed,
     killed,
     lizardsKilled,
+    spidersKilled,
     bears,
-    lizards: arrivedLizards(world, seed, screenCol, screenRow, entry, lizardsKilled, bears),
+    lizards,
+    spiders: arrivedSpiders(world, seed, screenCol, screenRow, entry, spidersKilled, bears, lizards),
     pickups: NO_PICKUPS,
     ghosts: NO_GHOSTS,
     dust: NO_DUST,
@@ -220,7 +232,7 @@ export function beginOverworld(world, options = {}) {
 
 /**
  * Walk, swing, and drink. A gap cuts to the neighbor. The cave ends the walk.
- * A bear or a lizard on the screen uses the same sword, knockback, and heart rules as a monk.
+ * A bear, a lizard, or a spider on the screen uses the same sword, knockback, and heart rules as a monk.
  * Trees, bushes, rocks, and water stop the body the way a wall does.
  * The swing does not change them.
  * @param {Overworld} world
@@ -274,11 +286,13 @@ export function stepOverworld(world, state, input, dtSeconds) {
         potionsUsed,
         bears: fought.bears,
         lizards: fought.lizards,
+        spiders: fought.spiders,
         pickups: fought.pickups,
         ghosts: fought.ghosts,
         dust: fought.dust,
         killed: fought.killed,
         lizardsKilled: fought.lizardsKilled,
+        spidersKilled: fought.spidersKilled,
         phase: 'dying',
         deathTime: 0,
         bones: null,
@@ -293,11 +307,13 @@ export function stepOverworld(world, state, input, dtSeconds) {
     potionsUsed === state.potionsUsed &&
     fought.bears === state.bears &&
     fought.lizards === state.lizards &&
+    fought.spiders === state.spiders &&
     fought.pickups === state.pickups &&
     fought.ghosts === state.ghosts &&
     fought.dust === state.dust &&
     fought.killed === state.killed &&
     fought.lizardsKilled === state.lizardsKilled &&
+    fought.spidersKilled === state.spidersKilled &&
     !enteredDungeon
   ) {
     return { state, events };
@@ -311,11 +327,13 @@ export function stepOverworld(world, state, input, dtSeconds) {
       enteredDungeon,
       bears: fought.bears,
       lizards: fought.lizards,
+      spiders: fought.spiders,
       pickups: fought.pickups,
       ghosts: fought.ghosts,
       dust: fought.dust,
       killed: fought.killed,
       lizardsKilled: fought.lizardsKilled,
+      spidersKilled: fought.spidersKilled,
       phase: 'play',
       deathTime: 0,
       bones: null,
@@ -806,6 +824,7 @@ function shiftScreen(world, state, hero, left, potions, potionsUsed, dtSeconds) 
   const standing = world.screens[screenRow]?.[screenCol];
   const enteredDungeon = standing ? groundTile(standing.tiles, arrived.x, arrived.y) === 'ow_entrance' : false;
   const bears = arrivedBears(world, state.seed, screenCol, screenRow, entry, state.killed);
+  const lizards = arrivedLizards(world, state.seed, screenCol, screenRow, entry, state.lizardsKilled ?? NO_LIZARD_KILLS, bears);
   return {
     ...state,
     hero: tickTimers(arrived, dtSeconds),
@@ -816,7 +835,17 @@ function shiftScreen(world, state, hero, left, potions, potionsUsed, dtSeconds) 
     entry,
     enteredDungeon,
     bears,
-    lizards: arrivedLizards(world, state.seed, screenCol, screenRow, entry, state.lizardsKilled ?? NO_LIZARD_KILLS, bears),
+    lizards,
+    spiders: arrivedSpiders(
+      world,
+      state.seed,
+      screenCol,
+      screenRow,
+      entry,
+      state.spidersKilled ?? NO_SPIDER_KILLS,
+      bears,
+      lizards,
+    ),
     pickups: NO_PICKUPS,
     ghosts: NO_GHOSTS,
     dust: NO_DUST,
@@ -856,6 +885,25 @@ function arrivedLizards(world, seed, screenCol, screenRow, entry, killed, bears)
 }
 
 /**
+ * @param {Overworld} world
+ * @param {number} seed
+ * @param {number} screenCol
+ * @param {number} screenRow
+ * @param {{ x: number, y: number, facing: Facing }} entry
+ * @param {string[]} killed
+ * @param {import('./bear.js').Bear[]} bears
+ * @param {import('./lizard.js').Lizard[]} lizards
+ */
+function arrivedSpiders(world, seed, screenCol, screenRow, entry, killed, bears, lizards) {
+  /** @type {{ col: number, row: number }[]} */
+  const standing = [];
+  if (bears[0]) standing.push({ col: bears[0].x / TILE, row: bears[0].y / TILE });
+  if (lizards[0]) standing.push({ col: lizards[0].x / TILE, row: lizards[0].y / TILE });
+  const spider = spiderForEntry(world, seed, screenCol, screenRow, entry, killed, standing);
+  return spider ? [spider] : NO_SPIDERS;
+}
+
+/**
  * Move each enemy, then one sword hit, then contact. The bear is checked
  * before the lizard. A new ghost or dust cloud is appended after the age
  * step, so this frame does not shorten it.
@@ -889,6 +937,17 @@ function fightBears(state, hero, tiles, events, dtSeconds) {
     return { ...lizard, ...knocked, hp, alive: hp > 0, flash: FLASH_SECONDS };
   });
   if (struck) hero = { ...hero, swordHit: true };
+  const spidersBefore = state.spiders ?? NO_SPIDERS;
+  const spidersStepped = spidersBefore.map((spider) => stepSpider(spider, hero, dtSeconds, tiles));
+  const spidersAfter = spidersStepped.map((spider) => {
+    if (struck || !spider.alive || hero.swordLeft <= 0 || hero.swordHit) return spider;
+    if (!rectsOverlap(swordRect(hero.x, hero.y, hero.swordFacing), spiderBodyRect(spider.x, spider.y))) return spider;
+    struck = true;
+    const knocked = knockback(spider.x, spider.y, hero.swordFacing, tiles);
+    const hp = spider.hp - 1;
+    return { ...spider, ...knocked, hp, alive: hp > 0, flash: FLASH_SECONDS };
+  });
+  if (struck) hero = { ...hero, swordHit: true };
   for (let index = 0; index < after.length; index += 1) {
     const next = after[index];
     if (stepped[index]?.alive && next && !next.alive) events.push({ type: 'enemy_died', kind: 'bear' });
@@ -897,14 +956,23 @@ function fightBears(state, hero, tiles, events, dtSeconds) {
     const next = lizardsAfter[index];
     if (lizardsStepped[index]?.alive && next && !next.alive) events.push({ type: 'enemy_died', kind: 'lizard' });
   }
+  for (let index = 0; index < spidersAfter.length; index += 1) {
+    const next = spidersAfter[index];
+    if (spidersStepped[index]?.alive && next && !next.alive) events.push({ type: 'enemy_died', kind: 'spider' });
+  }
   let ghosts = stepGhosts(state.ghosts ?? NO_GHOSTS, dtSeconds);
-  const bornGhosts = ghostsFromDeaths(stepped, after, 'bear').concat(ghostsFromDeaths(lizardsStepped, lizardsAfter, 'lizard'));
+  const bornGhosts = ghostsFromDeaths(stepped, after, 'bear')
+    .concat(ghostsFromDeaths(lizardsStepped, lizardsAfter, 'lizard'))
+    .concat(ghostsFromDeaths(spidersStepped, spidersAfter, 'spider'));
   if (bornGhosts.length > 0) ghosts = ghosts.concat(bornGhosts);
   let dust = stepDust(state.dust ?? NO_DUST, dtSeconds);
-  const bornDust = dustFromDeaths(stepped, after, 'bear').concat(dustFromDeaths(lizardsStepped, lizardsAfter, 'lizard'));
+  const bornDust = dustFromDeaths(stepped, after, 'bear')
+    .concat(dustFromDeaths(lizardsStepped, lizardsAfter, 'lizard'))
+    .concat(dustFromDeaths(spidersStepped, spidersAfter, 'spider'));
   if (bornDust.length > 0) dust = capDust(dust.concat(bornDust));
   let killed = state.killed ?? NO_KILLED;
   let lizardsKilled = state.lizardsKilled ?? NO_LIZARD_KILLS;
+  let spidersKilled = state.spidersKilled ?? NO_SPIDER_KILLS;
   let pickups = state.pickups ?? NO_PICKUPS;
   for (let index = 0; index < after.length; index += 1) {
     const prev = stepped[index];
@@ -922,8 +990,17 @@ function fightBears(state, hero, tiles, events, dtSeconds) {
     const drop = heartDrop(state.seed, next.id, next.x, next.y, 'lizard');
     if (drop) pickups = pickups.concat(drop);
   }
+  for (let index = 0; index < spidersAfter.length; index += 1) {
+    const prev = spidersStepped[index];
+    const next = spidersAfter[index];
+    if (!prev?.alive || !next || next.alive) continue;
+    if (!spidersKilled.includes(next.id)) spidersKilled = spidersKilled.concat(next.id);
+    const drop = heartDrop(state.seed, next.id, next.x, next.y, 'spider');
+    if (drop) pickups = pickups.concat(drop);
+  }
   const bears = keptBears(before, after);
   const lizards = keptLizards(lizardsBefore, lizardsAfter);
+  const spiders = keptSpiders(spidersBefore, spidersAfter);
   let lethal = false;
   if (hero.hp > 0 && hero.invuln <= 0) {
     const touching = bears.find((bear) => rectsOverlap(bodyRect(hero.x, hero.y), bodyRect(bear.x, bear.y)));
@@ -951,13 +1028,26 @@ function fightBears(state, hero, tiles, events, dtSeconds) {
       } else events.push({ type: 'hero_hurt' });
     }
   }
+  if (hero.hp > 0 && hero.invuln <= 0) {
+    const touching = spiders.find((spider) => rectsOverlap(bodyRect(hero.x, hero.y), spiderBodyRect(spider.x, spider.y)));
+    if (touching) {
+      const hp = hero.hp - 1;
+      const knocked = knockback(hero.x, hero.y, awayFacing(touching, hero), tiles);
+      hero = { ...hero, ...knocked, hp, invuln: HURT_INVULN };
+      events.push('hurt');
+      if (hp <= 0) {
+        events.push({ type: 'hero_died' });
+        lethal = true;
+      } else events.push({ type: 'hero_hurt' });
+    }
+  }
   if (!lethal) {
     const collected = collectHearts(pickups, hero, dtSeconds);
     pickups = collected.pickups;
     if (collected.gained > 0) hero = { ...hero, hp: collected.hp };
     for (let index = 0; index < collected.gained; index += 1) events.push({ type: 'heart_pickup' });
   }
-  return { hero, bears, lizards, pickups, ghosts, dust, killed, lizardsKilled, lethal };
+  return { hero, bears, lizards, spiders, pickups, ghosts, dust, killed, lizardsKilled, spidersKilled, lethal };
 }
 
 /**
@@ -997,18 +1087,38 @@ function keptLizards(before, after) {
 }
 
 /**
- * Same 15% as a monk. A missing roll does not drop one.
+ * @param {import('./spider.js').Spider[]} before
+ * @param {import('./spider.js').Spider[]} after
+ */
+function keptSpiders(before, after) {
+  if (before.length === after.length) {
+    let same = true;
+    for (let index = 0; index < before.length; index += 1) {
+      if (before[index] !== after[index]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return before;
+  }
+  return after.filter((spider) => spider.alive);
+}
+
+/**
+ * The bear and the lizard use the monk's 15%. The spider uses 20%.
+ * A missing roll does not drop one.
  * The heart sits on the corpse and is cleared when the screen changes.
  * @param {number} seed
  * @param {string} id
  * @param {number} x
  * @param {number} y
- * @param {'bear' | 'lizard'} kind
+ * @param {'bear' | 'lizard' | 'spider'} kind
  * @returns {import('./sliceWorld.js').HeartPickup | null}
  */
 function heartDrop(seed, id, x, y, kind) {
   const roll = mulberry32(mixSeed(seed, `${kind}-heart:${id}`))();
-  if (roll >= HEART_DROP_CHANCE) return null;
+  const chance = kind === 'spider' ? SPIDER_HEART_DROP_CHANCE : HEART_DROP_CHANCE;
+  if (roll >= chance) return null;
   return { x, y, age: 0 };
 }
 
@@ -1042,7 +1152,7 @@ function collectHearts(pickups, hero, dtSeconds) {
 /**
  * The last heart plays the dungeon death pictures, then the hero is back
  * at this screen's entry with 3 hearts. There is no room-reload fade.
- * Living bears and lizards return to their spawn tiles. Killed ones stay dead.
+ * Living bears, lizards, and spiders return to their spawn tiles. Killed ones stay dead.
  * @param {Overworld} world
  * @param {OverworldState} state
  * @param {number} dtSeconds
@@ -1061,6 +1171,15 @@ function stepOverworldDying(world, state, dtSeconds) {
   if (deathTime >= HERO_DEATH_SECONDS) {
     const entry = state.entry;
     const bears = arrivedBears(world, state.seed, state.screenCol, state.screenRow, entry, state.killed);
+    const lizards = arrivedLizards(
+      world,
+      state.seed,
+      state.screenCol,
+      state.screenRow,
+      entry,
+      state.lizardsKilled ?? NO_LIZARD_KILLS,
+      bears,
+    );
     const hero = {
       ...state.hero,
       x: entry.x,
@@ -1078,14 +1197,16 @@ function stepOverworldDying(world, state, dtSeconds) {
         ...state,
         hero,
         bears,
-        lizards: arrivedLizards(
+        lizards,
+        spiders: arrivedSpiders(
           world,
           state.seed,
           state.screenCol,
           state.screenRow,
           entry,
-          state.lizardsKilled ?? NO_LIZARD_KILLS,
+          state.spidersKilled ?? NO_SPIDER_KILLS,
           bears,
+          lizards,
         ),
         pickups: NO_PICKUPS,
         ghosts: NO_GHOSTS,

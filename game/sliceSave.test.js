@@ -54,9 +54,11 @@ test('an old version or a corrupt save is discarded', async () => {
   const loaded = await current.load();
   assert.equal(loaded.seed, 1);
   assert.deepEqual(loaded.lizardsKilled, []);
+  assert.deepEqual(loaded.spidersKilled, []);
   assert.equal(sliceLaunch(loaded), 'overworld');
-  const withLizard = parseSliceResume({ ...overworldSave(), lizardsKilled: ['0,1'] });
+  const withLizard = parseSliceResume({ ...overworldSave(), lizardsKilled: ['0,1'], spidersKilled: ['2,0'] });
   assert.deepEqual(withLizard.lizardsKilled, ['0,1']);
+  assert.deepEqual(withLizard.spidersKilled, ['2,0']);
 });
 
 function overworldSave() {

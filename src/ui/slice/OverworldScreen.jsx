@@ -9,6 +9,7 @@ import { palette } from '../../../content/palette.js';
 import { soundIdFor } from '../../../content/sounds.js';
 import { BEAR_FLASH_BLINK, bearFrame, bearSpawns } from '../../../game/bear.js';
 import { LIZARD_FLASH_BLINK, lizardFrame, lizardSpawns } from '../../../game/lizard.js';
+import { SPIDER_FLASH_BLINK, spiderFrame, spiderLift, spiderSpawns } from '../../../game/spider.js';
 import { COLS, ROWS, TILE, playfieldScale } from '../../../game/constants.js';
 import { motePlace, moteVisible } from '../../../game/dust.js';
 import { HERO_FLASH_SECONDS } from '../../../game/heroDeath.js';
@@ -24,10 +25,11 @@ import { SliceControls } from './Controls.jsx';
 import { DeathGhostView } from './DeathGhost.jsx';
 import { OverworldLayer } from './OverworldLayer.jsx';
 import { writeSliceResume, SLICE_RESUME_VERSION } from './resume.js';
-import { TileImage, bearSprite, heroSprite, lizardSprite, spriteSource } from './sprites.jsx';
+import { TileImage, bearSprite, heroSprite, lizardSprite, spiderSprite, spriteSource } from './sprites.jsx';
 
 let bearSoundNoted = false;
 let lizardSoundNoted = false;
+let spiderSoundNoted = false;
 
 const KEY_TO_DIR = {
   ArrowUp: 'up',
@@ -94,6 +96,7 @@ export function OverworldScreen({ budget, onText, onQuit, onEnter, resume = null
             facing: resume.facing,
             killed: Array.isArray(resume.bearsKilled) ? resume.bearsKilled : [],
             lizardsKilled: Array.isArray(resume.lizardsKilled) ? resume.lizardsKilled : [],
+            spidersKilled: Array.isArray(resume.spidersKilled) ? resume.spidersKilled : [],
           }
         : { seed: opened.seed },
     ),
@@ -250,6 +253,16 @@ export function OverworldScreen({ budget, onText, onQuit, onEnter, resume = null
           lizardSoundNoted = true;
           console.log('no sound mapped for lizard');
         }
+        if (
+          !spiderSoundNoted &&
+          event &&
+          typeof event === 'object' &&
+          event.type === 'enemy_died' &&
+          event.kind === 'spider'
+        ) {
+          spiderSoundNoted = true;
+          console.log('no sound mapped for spider');
+        }
         const sound = soundIdFor(event);
         if (sound) playSound(sound);
       }
@@ -332,13 +345,14 @@ export function OverworldScreen({ budget, onText, onQuit, onEnter, resume = null
       screensVisited: [...visitedRef.current],
       bearsKilled: current.killed,
       lizardsKilled: current.lizardsKilled ?? [],
+      spidersKilled: current.spidersKilled ?? [],
     });
   };
   const torchLeft = budget > 0 ? Math.max(0, (budget - active.activeMinutes) / budget) : 0;
 
   useEffect(() => {
     persistRef.current();
-  }, [state.screenCol, state.screenRow, state.potions, state.hero.hp, state.killed, state.lizardsKilled, state.phase]);
+  }, [state.screenCol, state.screenRow, state.potions, state.hero.hp, state.killed, state.lizardsKilled, state.spidersKilled, state.phase]);
 
   if (!screen) return null;
 
@@ -487,6 +501,31 @@ export function OverworldScreen({ budget, onText, onQuit, onEnter, resume = null
                 </View>
               );
             })}
+            {(state.spiders ?? []).map((spider) => {
+              if (!spider.alive) return null;
+              const frame = spiderFrame(spider);
+              const source = spiderSprite(spider.facing, scale, frame);
+              const telegraph =
+                spider.phase === 'crouch' && Math.floor(spider.phaseTime / SPIDER_FLASH_BLINK) % 2 === 0;
+              const pixel = Math.round((tilePoints / 16) * pixelRatio) / pixelRatio;
+              return (
+                <View
+                  key={`spider-${spider.id}`}
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    left: snapPoints(spider.x, tilePoints, pixelRatio),
+                    top: snapPoints(spider.y, tilePoints, pixelRatio) - spiderLift(spider) * pixel,
+                  }}>
+                  <TileImage source={source} size={tilePoints} />
+                  {telegraph || spider.flash > 0 ? (
+                    <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0 }}>
+                      <TileImage source={source} size={tilePoints} tint="#ffffff" />
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
             {(state.ghosts ?? []).map((ghost, index) => (
               <DeathGhostView
                 key={`ghost-${index}`}
@@ -616,15 +655,18 @@ export function OverworldScreen({ budget, onText, onQuit, onEnter, resume = null
 function logOverworldBears(seed, world) {
   const spawns = bearSpawns(world, seed);
   const lizards = lizardSpawns(world, seed);
+  const spiders = spiderSpawns(world, seed);
   const lines = [`overworld seed ${seed} grid ${world.width}x${world.height}`];
   for (let row = 0; row < world.screens.length; row += 1) {
     const line = world.screens[row] ?? [];
     for (let col = 0; col < line.length; col += 1) {
       const tile = spawns[`${col},${row}`];
       const lizard = lizards[`${col},${row}`];
+      const spider = spiders[`${col},${row}`];
       const bearText = tile ? `bears 1 at ${tile.col},${tile.row}` : 'bears 0';
       const lizardText = lizard ? `lizards 1 at ${lizard.col},${lizard.row}` : 'lizards 0';
-      lines.push(`screen ${col},${row} ${bearText} ${lizardText}`);
+      const spiderText = spider ? `spiders 1 at ${spider.col},${spider.row}` : 'spiders 0';
+      lines.push(`screen ${col},${row} ${bearText} ${lizardText} ${spiderText}`);
     }
   }
   console.log(lines.join('\n'));

@@ -2,14 +2,15 @@
 
 /**
  * Visual leftover of a killed enemy. The fight does not read this.
- * A monk, an archivist, a bear, or a lizard lasts 300 ms. The Warden lasts 600 ms.
+ * A monk, an archivist, a bear, a lizard, or a spider lasts 300 ms. The Warden lasts 600 ms.
  * Plain ESM: do not import React, React Native, or Expo.
  */
 
 import { bearFrame } from './bear.js';
 import { lizardFrame } from './lizard.js';
+import { spiderFrame } from './spider.js';
 
-/** @typedef {'monk' | 'archivist' | 'warden' | 'bear' | 'lizard'} GhostKind */
+/** @typedef {'monk' | 'archivist' | 'warden' | 'bear' | 'lizard' | 'spider'} GhostKind */
 /** @typedef {{ kind: GhostKind, x: number, y: number, facing: string, frame: number, age: number }} DeathGhost */
 
 export const GHOST_SECONDS = 0.3;
@@ -144,6 +145,7 @@ export function ditherKeeps(col, row, step) {
 export function frameAtDeath(enemy, kind) {
   if (kind === 'bear') return bearFrame(enemy);
   if (kind === 'lizard') return lizardFrame(enemy);
+  if (kind === 'spider') return spiderFrame(enemy);
   if (kind === 'warden') {
     if (enemy.phase !== 'idle') return 0;
     return Math.floor((enemy.breath ?? 0) / WARDEN_FRAME_SECONDS) % 4;

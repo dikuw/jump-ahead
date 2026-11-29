@@ -2,7 +2,7 @@ import { Image, View } from 'react-native';
 
 import { ditherKeeps, ghostVisual } from '../../../game/deathGhost.js';
 import { TILE } from '../../../game/constants.js';
-import { TileImage, archivistSprite, bearSprite, lizardSprite, monkSprite, wardenSprite } from './sprites.jsx';
+import { TileImage, archivistSprite, bearSprite, lizardSprite, monkSprite, spiderSprite, wardenSprite } from './sprites.jsx';
 
 /**
  * The killed enemy, drawn again for a fraction of a second.
@@ -17,7 +17,11 @@ import { TileImage, archivistSprite, bearSprite, lizardSprite, monkSprite, warde
 export function DeathGhostView({ ghost, scale, tilePoints, pixelRatio }) {
   const source = spriteFor(ghost, scale);
   const kind =
-    ghost.kind === 'warden' || ghost.kind === 'archivist' || ghost.kind === 'bear' || ghost.kind === 'lizard'
+    ghost.kind === 'warden' ||
+    ghost.kind === 'archivist' ||
+    ghost.kind === 'bear' ||
+    ghost.kind === 'lizard' ||
+    ghost.kind === 'spider'
       ? ghost.kind
       : 'monk';
   const look = ghostVisual(ghost.age, kind);
@@ -82,6 +86,7 @@ function spriteFor(ghost, scale) {
   if (ghost.kind === 'archivist') return archivistSprite(ghost.facing, scale, ghost.frame);
   if (ghost.kind === 'bear') return bearSprite(ghost.facing, scale, ghost.frame);
   if (ghost.kind === 'lizard') return lizardSprite(ghost.facing, scale, ghost.frame);
+  if (ghost.kind === 'spider') return spiderSprite(ghost.facing, scale, ghost.frame);
   return monkSprite(ghost.facing, scale, ghost.frame);
 }
 
