@@ -1,0 +1,134 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+import { sliceBeatById } from '../../../content/sliceBeats.js';
+import { BOSS_HP } from '../../../game/enemies.js';
+import { MAX_HP } from '../../../game/sliceHero.js';
+import { POTION_CAP } from '../../../game/sliceWorld.js';
+
+const KEY = 'jump-ahead.slice.v1';
+
+/** Bump this when the saved shape changes. Older saves are discarded. */
+export const SLICE_RESUME_VERSION = 1;
+
+export const BUDGET_STEPS = [5, 10, 15, 20, 25, 30];
+
+/** @type {Promise<void>} */
+let tail = Promise.resolve();
+
+/**
+ * @param {unknown} raw
+ * @returns {object | null}
+ */
+export function parseSliceResume(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const saved = /** @type {Record<string, unknown>} */ (raw);
+  if (saved.version !== SLICE_RESUME_VERSION) return null;
+  if (!BUDGET_STEPS.includes(/** @type {number} */ (saved.budget))) return null;
+  if (!Number.isInteger(saved.seed) || /** @type {number} */ (saved.seed) < 0) return null;
+  if (typeof saved.startedAt !== 'string' || saved.startedAt.length === 0) return null;
+  if (typeof saved.beatId !== 'string') return null;
+  const beat = sliceBeatById(saved.beatId);
+  if (!beat || beat.room !== saved.roomName) return null;
+  if (!Number.isInteger(saved.tier) || /** @type {number} */ (saved.tier) < 0 || /** @type {number} */ (saved.tier) > 3) {
+    return null;
+  }
+  if (!whole(saved.hearts) || /** @type {number} */ (saved.hearts) < 1 || /** @type {number} */ (saved.hearts) > MAX_HP) {
+    return null;
+  }
+  if (!whole(saved.potions) || /** @type {number} */ (saved.potions) < 0 || /** @type {number} */ (saved.potions) > POTION_CAP) {
+    return null;
+  }
+  if (!count(saved.potionsFound) || !count(saved.potionsUsed) || !count(saved.heartsPickedUp)) return null;
+  if (!count(saved.archivistsKilled) || !count(saved.inkHitsTaken)) return null;
+  if (!count(saved.deaths) || !count(saved.damageTaken) || !count(saved.bossDeaths)) return null;
+  if (typeof saved.lootTaken !== 'boolean' || typeof saved.wrapUp !== 'boolean') return null;
+  if (!minutes(saved.activeMinutes) || !minutes(saved.pausedMinutes)) return null;
+  if (!minutes(saved.markActive) || !minutes(saved.markPaused)) return null;
+  if (!Number.isInteger(saved.roomIndex) || /** @type {number} */ (saved.roomIndex) < 0) return null;
+  if (!Array.isArray(saved.entries) || !saved.entries.every((entry) => entry && typeof entry === 'object')) {
+    return null;
+  }
+  if (!Array.isArray(saved.bossHpAtEachDeath)) return null;
+  if (!saved.bossHpAtEachDeath.every((hp) => typeof hp === 'number' && hp >= 0 && hp <= BOSS_HP)) return null;
+  const bossRoom = beat.room === 'boss';
+  if (bossRoom) {
+    if (typeof saved.bossHp !== 'number' || saved.bossHp < 0 || saved.bossHp > BOSS_HP) return null;
+  } else if (saved.bossHp !== null) return null;
+  const director = saved.director;
+  if (!director || typeof director !== 'object') return null;
+  const run = /** @type {Record<string, unknown>} */ (director);
+  if (run.budgetMinutes !== saved.budget || run.seed !== saved.seed) return null;
+  if (typeof run.elapsedMinutes !== 'number' || run.elapsedMinutes < 0) return null;
+  if (typeof run.paceFactor !== 'number' || !Number.isFinite(run.paceFactor)) return null;
+  if (typeof run.forceFinale !== 'boolean') return null;
+  if (!Array.isArray(run.completed)) return null;
+  const completedOk = run.completed.every((item) => {
+    if (!item || typeof item !== 'object') return false;
+    const beatEntry = /** @type {Record<string, unknown>} */ (item);
+    return (
+      typeof beatEntry.beatId === 'string' &&
+      sliceBeatById(beatEntry.beatId) != null &&
+      typeof beatEntry.actualMinutes === 'number' &&
+      beatEntry.actualMinutes >= 0 &&
+      typeof beatEntry.pausedMinutes === 'number' &&
+      beatEntry.pausedMinutes >= 0
+    );
+  });
+  if (!completedOk) return null;
+  if (saved.roomIndex !== run.completed.length) return null;
+  return saved;
+}
+
+/**
+ * @returns {Promise<object | null>}
+ */
+export async function loadSliceResume() {
+  try {
+    const raw = await AsyncStorage.getItem(KEY);
+    if (!raw) return null;
+    const parsed = parseSliceResume(JSON.parse(raw));
+    if (!parsed) {
+      await clearSliceResume();
+      return null;
+    }
+    return parsed;
+  } catch {
+    await clearSliceResume();
+    return null;
+  }
+}
+
+/**
+ * @param {object} data
+ */
+export function writeSliceResume(data) {
+  const body = JSON.stringify(data);
+  tail = tail.then(() => AsyncStorage.setItem(KEY, body)).then(() => {});
+  return tail;
+}
+
+export function clearSliceResume() {
+  tail = tail.then(() => AsyncStorage.removeItem(KEY)).then(() => {});
+  return tail;
+}
+
+/**
+ * @param {unknown} value
+ */
+function whole(value) {
+  return typeof value === 'number' && Number.isInteger(value);
+}
+
+/**
+ * @param {unknown} value
+ */
+function count(value) {
+  return typeof value === 'number' && value >= 0 && Number.isFinite(value);
+}
+
+/**
+ * @param {unknown} value
+ */
+function minutes(value) {
+  return typeof value === 'number' && value >= 0 && Number.isFinite(value);
+}

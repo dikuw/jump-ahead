@@ -46,3 +46,11 @@ The Hollow Archivist is a second enemy. Tier 0 rooms are all monks. Tier 1 repla
 ## Sounds
 
 Nine effects, all played from events at volume 0.8. The swing starts with the swing, hit or miss. A death sound plays once when that enemy's hearts hit 0. A hurt sound plays when the hero loses a heart, including the hit that kills him, and a second hurt sound inside 150 ms is dropped. A heart, a potion from a chest, and a successful drink each play once. The exit door plays once when it opens. The silent switch still mutes them, and other audio keeps playing. Nothing new plays while the game is paused. Backgrounding stops whatever is still playing. There is no music and no mute button. The swing's start delay was not measured on a device.
+
+## Start screen
+
+The app opens on the slice start screen when nothing is saved. The title is Jump Ahead. The hero is the still `hero_down` picture, drawn at 12 times the source pixels. A slider sets the budget from 5 to 30 minutes in steps of 5, starting at 10. Begin uses that budget.
+
+A run is written at each room entry and when the app leaves the foreground. Launching with a valid unfinished save skips the start screen, reloads that room from scratch with the same seed, and stays paused until Resume. The save keeps the room index, seed, hearts, potions, director state, active clock, run log, boss HP, boss deaths, and the chosen budget, plus the counters the log already stores. Version 1 is required. A missing, broken, or older save is dropped. Finishing a run clears it. The end screen's Play again button returns to the start screen. The pause overlay has Resume and Quit. Quit leaves for the text game. It does not abandon back to the slice start screen, so the save stays.
+
+The direction pad's base is 158 points and its knob is 34, both 20% larger. A touch area 1.5 times that base would be 237 points, about 40 points past the art on every side. On a 375-point-wide phone the gap to the A and B cluster is about 69 points, so the sides stay clear of those buttons. Below the pad, the Inventory row is 6 points away, so the extra touch would cover it. The spare space above the pad on a short phone is also smaller than 40 points once the pad itself is taller. The larger touch area was not added, and the playfield and the other controls were not moved.

@@ -5,11 +5,14 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { stickVector } from '../../../game/input.js';
 import { colors, styles } from '../styles.js';
 
-const PAD = 132;
+/** 20% larger than the original 132-point base and 28-point knob. */
+const PAD = 158;
 const RADIUS = PAD / 2;
 const BUTTON = 64;
-const KNOB = 28;
+const KNOB = 34;
 const KNOB_LIMIT = RADIUS - KNOB / 2;
+const CROSS = 10;
+const CROSS_SPAN = PAD - 44;
 
 /**
  * One analog pad, plus A and B as their own gesture handlers.
@@ -87,11 +90,11 @@ export function SliceControls({ onMove, onAttack, onInteract, onInteractHeld }) 
           }}>
           <View
             pointerEvents="none"
-            style={{ position: 'absolute', width: 8, height: PAD - 36, borderRadius: 4, backgroundColor: '#141311' }}
+            style={{ position: 'absolute', width: CROSS, height: CROSS_SPAN, borderRadius: 4, backgroundColor: '#141311' }}
           />
           <View
             pointerEvents="none"
-            style={{ position: 'absolute', width: PAD - 36, height: 8, borderRadius: 4, backgroundColor: '#141311' }}
+            style={{ position: 'absolute', width: CROSS_SPAN, height: CROSS, borderRadius: 4, backgroundColor: '#141311' }}
           />
           <View
             pointerEvents="none"

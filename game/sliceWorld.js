@@ -189,30 +189,58 @@ function carry(world, loaded, phase, fade, deaths) {
 }
 
 /**
- * @param {{ roomName?: string, rng?: () => number, tier?: number }} [options]
+ * A fresh room. Optional fields restore a saved visit: same hearts, potions,
+ * and boss HP, with the room's enemies placed again from the template.
+ * @param {{
+ *   roomName?: string,
+ *   rng?: () => number,
+ *   tier?: number,
+ *   hp?: number,
+ *   lootTaken?: boolean,
+ *   bossHp?: number | null,
+ *   deaths?: number,
+ *   bossDeaths?: number,
+ *   bossHpAtEachDeath?: number[],
+ *   damageTaken?: number,
+ *   wrapUp?: boolean,
+ *   potions?: number,
+ *   potionsFound?: number,
+ *   potionsUsed?: number,
+ *   heartsPickedUp?: number,
+ *   archivistsKilled?: number,
+ *   inkHitsTaken?: number,
+ * }} [options]
  * @returns {SliceWorld}
  */
 export function createWorld(options = {}) {
   const rng = options.rng ?? Math.random;
   const roomName = options.roomName ?? 'start';
+  const lootTaken = options.lootTaken === true;
   return {
-    ...loadRoom(roomName, rng, MAX_HP, false, null, options.tier ?? 0),
+    ...loadRoom(
+      roomName,
+      rng,
+      options.hp ?? MAX_HP,
+      lootTaken,
+      options.bossHp === undefined ? null : options.bossHp,
+      options.tier ?? 0,
+    ),
     phase: 'play',
     fade: 0,
-    deaths: 0,
-    bossDeaths: 0,
-    bossHpAtEachDeath: [],
-    damageTaken: 0,
+    deaths: options.deaths ?? 0,
+    bossDeaths: options.bossDeaths ?? 0,
+    bossHpAtEachDeath: options.bossHpAtEachDeath ? options.bossHpAtEachDeath.slice() : [],
+    damageTaken: options.damageTaken ?? 0,
     nextRoom: null,
-    wrapUp: false,
-    lootTaken: false,
-    potions: 0,
-    potionsFound: 0,
-    potionsUsed: 0,
-    heartsPickedUp: 0,
+    wrapUp: options.wrapUp === true,
+    lootTaken,
+    potions: options.potions ?? 0,
+    potionsFound: options.potionsFound ?? 0,
+    potionsUsed: options.potionsUsed ?? 0,
+    heartsPickedUp: options.heartsPickedUp ?? 0,
     pickups: NO_PICKUPS,
-    archivistsKilled: 0,
-    inkHitsTaken: 0,
+    archivistsKilled: options.archivistsKilled ?? 0,
+    inkHitsTaken: options.inkHitsTaken ?? 0,
     nextTier: null,
     runComplete: false,
   };

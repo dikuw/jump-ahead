@@ -25,6 +25,7 @@ import { styles } from '../styles.js';
 import { playSound, setSoundBackground, setSoundPaused } from '../sounds.js';
 import { useActiveClock } from '../useActiveClock.js';
 import { SliceControls } from './Controls.jsx';
+import { clearSliceResume, writeSliceResume, SLICE_RESUME_VERSION } from './resume.js';
 import { RoomLayer } from './RoomLayer.jsx';
 import { TileImage, archivistSprite, heroSprite, monkSprite, spriteSource, wardenSprite } from './sprites.jsx';
 
@@ -56,9 +57,14 @@ const SWORD_TURN = {
 
 /**
  * Analog pad, sword, hearts, and a run the director schedules.
- * @param {{ budget: number, onText: () => void, onFinish: (log: object) => void }} props
+ * @param {{
+ *   budget: number,
+ *   onText: () => void,
+ *   onFinish: (log: object) => void,
+ *   resume?: Record<string, any> | null,
+ * }} props
  */
-export function SliceScreen({ budget, onText, onFinish }) {
+export function SliceScreen({ budget, onText, onFinish, resume = null }) {
   const { width } = useWindowDimensions();
   const pixelRatio = PixelRatio.get();
   const scale = playfieldScale(Math.round(width * pixelRatio));
@@ -71,26 +77,32 @@ export function SliceScreen({ budget, onText, onFinish }) {
       null
     ),
   );
-  if (!session.current) {
-    const seed = Math.floor(Math.random() * 0x100000000) >>> 0;
-    const startedAt = new Date().toISOString();
-    const opening = nextSliceBeat(createRunState(budget, seed));
-    if (!opening) throw new Error('The slice library has no opening beat');
-    const beat = sliceBeatById(opening.id);
-    if (!beat) throw new Error(`Missing slice beat ${opening.id}`);
-    session.current = { seed, startedAt, beat };
-  }
+  if (!session.current) session.current = openingSession(budget, resume);
   const opened = session.current;
 
-  const [world, setWorld] = useState(() => createWorld({ roomName: opened.beat.room }));
+  const [world, setWorld] = useState(() =>
+    resume ? worldFromResume(resume, opened.beat) : createWorld({ roomName: opened.beat.room }),
+  );
   const [hurtOn, setHurtOn] = useState(false);
-  const active = useActiveClock();
+  const active = useActiveClock(
+    resume
+      ? {
+          paused: true,
+          activeMinutes: /** @type {number} */ (resume.activeMinutes),
+          pausedMinutes: /** @type {number} */ (resume.pausedMinutes),
+        }
+      : null,
+  );
   const worldRef = useRef(world);
-  const runRef = useRef(createRunState(budget, opened.seed));
+  const runRef = useRef(resume ? /** @type {import('../../../engine/director.js').RunState} */ (resume.director) : createRunState(budget, opened.seed));
   const beatRef = useRef(opened.beat);
-  const entriesRef = useRef(/** @type {object[]} */ ([]));
-  const markRef = useRef({ active: 0, paused: 0 });
-  const wrapUsedRef = useRef(false);
+  const entriesRef = useRef(/** @type {object[]} */ (resume ? resume.entries.slice() : []));
+  const markRef = useRef(
+    resume
+      ? { active: /** @type {number} */ (resume.markActive), paused: /** @type {number} */ (resume.markPaused) }
+      : { active: 0, paused: 0 },
+  );
+  const wrapUsedRef = useRef(resume?.wrapUp === true || resume?.director?.forceFinale === true);
   const doneRef = useRef(false);
   const loopRef = useRef(/** @type {import('../../../game/loop.js').Clock | null} */ (null));
   const onFinishRef = useRef(onFinish);
@@ -106,11 +118,20 @@ export function SliceScreen({ budget, onText, onFinish }) {
   const [fireFrame, setFireFrame] = useState(0);
   const attackRef = useRef(false);
   const potionRef = useRef(false);
-  const tensionRef = useRef({ roomName: '', index: 0, tier: /** @type {0 | 1 | 2 | 3} */ (0) });
+  const tensionRef = useRef(
+    resume
+      ? {
+          roomName: /** @type {string} */ (resume.roomName),
+          index: /** @type {number} */ (resume.roomIndex),
+          tier: /** @type {0 | 1 | 2 | 3} */ (resume.tier),
+        }
+      : { roomName: '', index: 0, tier: /** @type {0 | 1 | 2 | 3} */ (0) },
+  );
   const interactRef = useRef(false);
   const interactHeldRef = useRef(false);
   const dismissRef = useRef(false);
-  const pausedRef = useRef(false);
+  const pausedRef = useRef(resume != null);
+  const persistRef = useRef(() => {});
   const appActiveRef = useRef(AppState.currentState === 'active');
   const orderRef = useRef(/** @type {string[]} */ ([]));
   const hurtLeft = useRef(0);
@@ -134,10 +155,15 @@ export function SliceScreen({ budget, onText, onFinish }) {
   );
 
   useEffect(() => {
+    if (resume) setSlicePaused(true);
+  }, [resume, setSlicePaused]);
+
+  useEffect(() => {
     setSoundBackground(AppState.currentState !== 'active');
     const subscription = AppState.addEventListener('change', (next) => {
       appActiveRef.current = next === 'active';
       setSoundBackground(next !== 'active');
+      if (next !== 'active') persistRef.current();
     });
     return () => subscription.remove();
   }, []);
@@ -207,7 +233,9 @@ export function SliceScreen({ budget, onText, onFinish }) {
           note: '',
         },
       };
-      saveRun(log).finally(() => onFinishRef.current(log));
+      clearSliceResume().finally(() => {
+        saveRun(log).finally(() => onFinishRef.current(log));
+      });
     };
 
     const scheduleNextRoom = () => {
@@ -378,11 +406,52 @@ export function SliceScreen({ budget, onText, onFinish }) {
     };
   }
   const tension = tensionRef.current;
+  persistRef.current = () => {
+    if (doneRef.current) return;
+    const snap = snapshotRef.current();
+    const current = worldRef.current;
+    if (current.hero.hp < 1) return;
+    const director = runRef.current;
+    void writeSliceResume({
+      version: SLICE_RESUME_VERSION,
+      seed: opened.seed,
+      budget,
+      roomIndex: tension.index,
+      roomName: current.roomName,
+      beatId: beatRef.current.id,
+      tier: tension.tier,
+      hearts: current.hero.hp,
+      potions: current.potions ?? 0,
+      potionsFound: current.potionsFound ?? 0,
+      potionsUsed: current.potionsUsed ?? 0,
+      heartsPickedUp: current.heartsPickedUp ?? 0,
+      archivistsKilled: current.archivistsKilled ?? 0,
+      inkHitsTaken: current.inkHitsTaken ?? 0,
+      director,
+      activeMinutes: snap.activeMinutes,
+      pausedMinutes: snap.pausedMinutes,
+      markActive: markRef.current.active,
+      markPaused: markRef.current.paused,
+      entries: entriesRef.current.slice(),
+      bossHp: current.boss ? current.boss.hp : null,
+      bossDeaths: current.bossDeaths ?? 0,
+      bossHpAtEachDeath: (current.bossHpAtEachDeath ?? []).slice(),
+      deaths: current.deaths ?? 0,
+      damageTaken: current.damageTaken ?? 0,
+      lootTaken: current.lootTaken === true,
+      wrapUp: wrapUsedRef.current || director.forceFinale === true,
+      startedAt: opened.startedAt,
+    });
+  };
   const decor = useMemo(
     () => placeDecor(roomByName(world.roomName), opened.seed, tension.index, tension.tier),
     [world.roomName, opened.seed, tension.index, tension.tier],
   );
   const torchLeft = budget > 0 ? Math.max(0, (budget - active.activeMinutes) / budget) : 0;
+
+  useEffect(() => {
+    persistRef.current();
+  }, [world.roomName]);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -811,6 +880,55 @@ function HudButton({ label, onPress, disabled, fill, icon, count }) {
       </View>
     </Pressable>
   );
+}
+
+/**
+ * @param {number} budget
+ * @param {Record<string, any> | null} resume
+ */
+function openingSession(budget, resume) {
+  if (resume) {
+    const beat = sliceBeatById(/** @type {string} */ (resume.beatId));
+    if (!beat) throw new Error(`Missing slice beat ${resume.beatId}`);
+    return {
+      seed: /** @type {number} */ (resume.seed),
+      startedAt: /** @type {string} */ (resume.startedAt),
+      beat,
+    };
+  }
+  const seed = Math.floor(Math.random() * 0x100000000) >>> 0;
+  const startedAt = new Date().toISOString();
+  const opening = nextSliceBeat(createRunState(budget, seed));
+  if (!opening) throw new Error('The slice library has no opening beat');
+  const beat = sliceBeatById(opening.id);
+  if (!beat) throw new Error(`Missing slice beat ${opening.id}`);
+  return { seed, startedAt, beat };
+}
+
+/**
+ * The room loads fresh. Hearts, potions, and the Warden's HP come from the save.
+ * @param {Record<string, any>} resume
+ * @param {{ room: string }} beat
+ */
+function worldFromResume(resume, beat) {
+  return createWorld({
+    roomName: beat.room,
+    tier: resume.tier,
+    hp: resume.hearts,
+    lootTaken: resume.lootTaken === true,
+    bossHp: resume.bossHp,
+    deaths: resume.deaths,
+    bossDeaths: resume.bossDeaths,
+    bossHpAtEachDeath: resume.bossHpAtEachDeath,
+    damageTaken: resume.damageTaken,
+    wrapUp: resume.wrapUp === true,
+    potions: resume.potions,
+    potionsFound: resume.potionsFound,
+    potionsUsed: resume.potionsUsed,
+    heartsPickedUp: resume.heartsPickedUp,
+    archivistsKilled: resume.archivistsKilled,
+    inkHitsTaken: resume.inkHitsTaken,
+  });
 }
 
 /**
