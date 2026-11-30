@@ -15,10 +15,10 @@ import {
   LIZARD_AGGRO_TILES,
   LIZARD_CLEAR_TILES,
   LIZARD_CREEP_TILES_PER_SECOND,
-  LIZARD_DASH_RANGE_TILES,
-  LIZARD_DASH_TILES,
-  LIZARD_DASH_TILES_PER_SECOND,
-  LIZARD_FLASH_SECONDS,
+  LIZARD_FLICK_GROW_SECONDS,
+  LIZARD_FLICK_SECONDS,
+  LIZARD_FLICK_SHRINK_SECONDS,
+  LIZARD_FLICK_TILES,
   LIZARD_FRAME_SECONDS,
   LIZARD_HIT_H,
   LIZARD_HIT_W,
@@ -26,10 +26,20 @@ import {
   LIZARD_LEASH_TILES,
   LIZARD_RECOVER_SECONDS,
   LIZARD_SCREEN_CHANCE,
+  LIZARD_TONGUE_GROW_SECONDS,
+  LIZARD_TONGUE_HOLD_SECONDS,
+  LIZARD_TONGUE_RANGE_TILES,
+  LIZARD_TONGUE_RETRACT_SECONDS,
+  LIZARD_TONGUE_SECONDS,
+  LIZARD_TONGUE_THICKNESS,
+  LIZARD_TONGUE_TILES,
   lizardBodyRect,
   lizardForEntry,
   lizardFrame,
   lizardSpawns,
+  lizardTonguePixels,
+  lizardTongueRect,
+  lizardTongueTiles,
   stepLizard,
 } from './lizard.js';
 import { beginOverworld, generateOverworld, stepOverworld } from './overworld.js';
@@ -37,18 +47,25 @@ import { HEART_DROP_CHANCE, HEART_DROP_SECONDS } from './sliceWorld.js';
 
 const IDLE = { move: null, attack: false, usePotion: false };
 
-test('lizard HP, speeds, dash distance, and telegraph time are the tuned constants', () => {
+test('lizard HP, creep speed, and tongue timing are the tuned constants', () => {
   assert.equal(LIZARD_HP, 1);
   assert.equal(LIZARD_HIT_W, 12);
   assert.equal(LIZARD_HIT_H, 10);
   assert.equal(LIZARD_CREEP_TILES_PER_SECOND, 1.2);
-  assert.equal(LIZARD_DASH_TILES_PER_SECOND, 7);
-  assert.equal(LIZARD_DASH_TILES, 4);
-  assert.equal(LIZARD_FLASH_SECONDS, 0.5);
+  assert.equal(LIZARD_FLICK_SECONDS, 0.4);
+  assert.equal(LIZARD_FLICK_GROW_SECONDS, 0.1);
+  assert.equal(LIZARD_FLICK_SHRINK_SECONDS, 0.1);
+  assert.equal(LIZARD_FLICK_TILES, 1);
+  assert.equal(LIZARD_TONGUE_SECONDS, 0.5);
+  assert.equal(LIZARD_TONGUE_GROW_SECONDS, 0.15);
+  assert.equal(LIZARD_TONGUE_HOLD_SECONDS, 0.15);
+  assert.equal(LIZARD_TONGUE_RETRACT_SECONDS, 0.2);
+  assert.equal(LIZARD_TONGUE_TILES, 4);
+  assert.equal(LIZARD_TONGUE_THICKNESS, 3);
   assert.equal(LIZARD_RECOVER_SECONDS, 1);
   assert.equal(LIZARD_AGGRO_TILES, 6);
   assert.equal(LIZARD_LEASH_TILES, 8);
-  assert.equal(LIZARD_DASH_RANGE_TILES, 4);
+  assert.equal(LIZARD_TONGUE_RANGE_TILES, 4);
   assert.equal(LIZARD_SCREEN_CHANCE, 0.2);
   assert.equal(LIZARD_CLEAR_TILES, 4);
   assert.equal(LIZARD_FRAME_SECONDS, 1 / 6);
@@ -107,7 +124,7 @@ test('lizard spawns are deterministic, leave bear tiles alone, and stay clear of
   assert.ok(rate > 0.12 && rate < 0.28, `lizard rate ${rate}`);
 });
 
-test('a lizard ignores the hero past 6 tiles, creeps at 1.2, and dashes 4 tiles', () => {
+test('a lizard ignores the hero past 6 tiles and creeps at 1.2', () => {
   const tiles = openGrass();
   const home = { x: 48, y: 80, ...idleLizard() };
   const far = stepLizard(home, { x: home.x + (LIZARD_AGGRO_TILES + 0.25) * TILE, y: home.y }, 1, tiles);
@@ -118,20 +135,6 @@ test('a lizard ignores the hero past 6 tiles, creeps at 1.2, and dashes 4 tiles'
   assert.equal(crept.phase, 'creep');
   assert.ok(Math.abs(crept.x - home.x - LIZARD_CREEP_TILES_PER_SECOND * TILE) < 0.05);
   assert.equal(lizardFrame(crept), Math.floor(1 / LIZARD_FRAME_SECONDS) % 4);
-
-  const closeHero = { x: home.x + 3 * TILE, y: home.y };
-  const flashing = stepLizard(home, closeHero, 0.2, tiles);
-  assert.equal(flashing.phase, 'flash');
-  assert.equal(flashing.x, home.x);
-  assert.equal(flashing.aimX, closeHero.x);
-  assert.equal(lizardFrame(flashing), -1);
-  const dashing = stepLizard(flashing, { x: home.x - TILE * 6, y: home.y }, 0.3, tiles);
-  assert.equal(dashing.phase, 'dash');
-  assert.equal(dashing.x, home.x);
-  assert.ok(dashing.dashUx > 0);
-  const landed = stepLizard(dashing, { x: home.x - TILE * 6, y: home.y }, LIZARD_DASH_TILES / LIZARD_DASH_TILES_PER_SECOND, tiles);
-  assert.ok(Math.abs(landed.x - home.x - LIZARD_DASH_TILES * TILE) < 0.05);
-  assert.equal(landed.phase, 'recover');
 
   const leashed = stepLizard(
     { ...home, phase: 'creep' },
@@ -152,7 +155,59 @@ test('a lizard stops at the screen edge instead of leaving through it', () => {
   assert.ok(next.x + 2 >= 0);
 });
 
-test('a sword hit during the flash kills the lizard', () => {
+test('a lizard flicks, then a tongue grows, holds, retracts, and stops on a rock', () => {
+  const tiles = openGrass();
+  const home = { x: 48, y: 80, ...idleLizard() };
+  const closeHero = { x: home.x + 3 * TILE, y: home.y };
+  const flicking = stepLizard(home, closeHero, 0.05, tiles);
+  assert.equal(flicking.phase, 'flick');
+  assert.equal(flicking.x, home.x);
+  assert.equal(flicking.facing, 'right');
+  assert.equal(lizardFrame(flicking), -1);
+  assert.ok(Math.abs(lizardTongueTiles(flicking) - 0.5) < 1e-9);
+  const fullFlick = { ...flicking, phaseTime: LIZARD_FLICK_GROW_SECONDS };
+  assert.ok(Math.abs(lizardTongueTiles(fullFlick) - LIZARD_FLICK_TILES) < 1e-9);
+  const shrunk = { ...flicking, phaseTime: LIZARD_FLICK_GROW_SECONDS + LIZARD_FLICK_SHRINK_SECONDS };
+  assert.equal(lizardTongueTiles(shrunk), 0);
+  const second = { ...flicking, phaseTime: LIZARD_FLICK_GROW_SECONDS * 2 + LIZARD_FLICK_SHRINK_SECONDS };
+  assert.ok(Math.abs(lizardTongueTiles(second) - LIZARD_FLICK_TILES) < 1e-9);
+  assert.equal(lizardTongueRect(flicking, tiles), null);
+  const held = stepLizard(flicking, { x: home.x, y: home.y - TILE * 4 }, 0.1, tiles);
+  assert.equal(held.facing, 'right');
+  assert.equal(held.x, home.x);
+
+  const tongue = stepLizard({ ...flicking, phaseTime: 0 }, closeHero, LIZARD_FLICK_SECONDS, tiles);
+  assert.equal(tongue.phase, 'tongue');
+  assert.equal(tongue.phaseTime, 0);
+  assert.equal(lizardTongueTiles(tongue), 0);
+  const grown = { ...tongue, phaseTime: LIZARD_TONGUE_GROW_SECONDS };
+  assert.ok(Math.abs(lizardTongueTiles(grown) - LIZARD_TONGUE_TILES) < 1e-9);
+  const holding = { ...tongue, phaseTime: LIZARD_TONGUE_GROW_SECONDS + LIZARD_TONGUE_HOLD_SECONDS };
+  assert.equal(lizardTongueTiles(holding), LIZARD_TONGUE_TILES);
+  const halfBack = {
+    ...tongue,
+    phaseTime: LIZARD_TONGUE_GROW_SECONDS + LIZARD_TONGUE_HOLD_SECONDS + LIZARD_TONGUE_RETRACT_SECONDS / 2,
+  };
+  assert.ok(Math.abs(lizardTongueTiles(halfBack) - LIZARD_TONGUE_TILES / 2) < 1e-9);
+  assert.equal(lizardTonguePixels(holding, tiles), LIZARD_TONGUE_TILES * TILE);
+  const hit = lizardTongueRect(holding, tiles);
+  assert.equal(hit.w, LIZARD_TONGUE_TILES * TILE);
+  assert.equal(hit.h, LIZARD_TONGUE_THICKNESS);
+
+  const blocked = openGrass();
+  blocked[5][6] = 'ow_rock';
+  const cut = lizardTonguePixels({ ...holding, y: 5 * TILE }, blocked);
+  assert.equal(cut, 2 * TILE);
+  assert.equal(lizardTongueRect({ ...holding, y: 5 * TILE }, blocked).w, 2 * TILE);
+
+  const recovering = stepLizard(tongue, closeHero, LIZARD_TONGUE_SECONDS, tiles);
+  assert.equal(recovering.phase, 'recover');
+  assert.equal(recovering.x, home.x);
+  const creeping = stepLizard(recovering, { x: home.x + 5 * TILE, y: home.y }, LIZARD_RECOVER_SECONDS, tiles);
+  assert.equal(creeping.phase, 'creep');
+});
+
+test('a sword hit during the flick kills the lizard', () => {
   const found = lizardWithWestGap();
   assert.ok(found);
   const world = found.world;
@@ -169,7 +224,7 @@ test('a sword hit during the flash kills the lizard', () => {
   state = {
     ...state,
     bears: [],
-    lizards: [{ ...lizard, x: state.hero.x + TILE, y: state.hero.y, phase: 'flash', phaseTime: 0.05, aimX: state.hero.x, aimY: state.hero.y }],
+    lizards: [{ ...lizard, x: state.hero.x + TILE, y: state.hero.y, phase: 'flick', phaseTime: 0.05, facing: 'left' }],
   };
   const hit = stepOverworld(world, state, { move: null, attack: true, usePotion: false }, 1 / 60);
   assert.equal(hit.state.lizards.length, 0);
@@ -279,10 +334,5 @@ function idleLizard() {
     flash: 0,
     phase: 'idle',
     phaseTime: 0,
-    aimX: 0,
-    aimY: 0,
-    dashUx: 0,
-    dashUy: 0,
-    dashLeft: 0,
   };
 }

@@ -530,6 +530,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
   /** @type {WorldEvent[]} */
   const events = [];
   let hero = world.hero;
+  const heroAtPress = hero;
   let potions = world.potions ?? 0;
   let potionsUsed = world.potionsUsed ?? 0;
   const talking = world.roomName === 'maiden' && world.maidenLine != null;
@@ -758,7 +759,15 @@ function stepPlay(world, input, dtSeconds, tiles) {
   const potionsFound = used.potionsFound;
   const lootTaken = used.lootTaken;
   if (potions > potionsBeforeChest) events.push({ type: 'potion_pickup' });
-  const spoken = speakMaiden(world, hero, input, used.sign);
+  let spoken = speakMaiden(world, hero, input, used.sign);
+  if (
+    world.roomName === 'maiden' &&
+    input.interact === true &&
+    (world.maidenLine ?? null) == null &&
+    spoken.maidenLine == null
+  ) {
+    spoken = speakMaiden(world, heroAtPress, input, used.sign);
+  }
   const sign = spoken.sign;
   const maidenLine = spoken.maidenLine;
   const rescued = spoken.rescued;

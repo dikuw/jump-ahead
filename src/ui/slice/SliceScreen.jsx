@@ -24,7 +24,7 @@ import { createRunState, recordBeat } from '../../../engine/director.js';
 import { formatClock, roundMinutes } from '../format.js';
 import { saveRun } from '../logs.js';
 import { styles } from '../styles.js';
-import { playSound, setSoundBackground, setSoundPaused } from '../sounds.js';
+import { playSound, setSoundPaused, soundAppState } from '../sounds.js';
 import { useActiveClock } from '../useActiveClock.js';
 import { SliceControls } from './Controls.jsx';
 import { DeathGhostView } from './DeathGhost.jsx';
@@ -171,7 +171,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   const dismissRef = useRef(false);
   const pausedRef = useRef(resume != null);
   const persistRef = useRef(() => {});
-  const appActiveRef = useRef(AppState.currentState === 'active');
+  const appActiveRef = useRef(AppState.currentState !== 'background');
   const orderRef = useRef(/** @type {string[]} */ ([]));
   const hurtLeft = useRef(0);
   const hurtShown = useRef(false);
@@ -195,6 +195,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
 
   useEffect(() => {
     if (resume) setSlicePaused(true);
+    else setSoundPaused(false);
   }, [resume, setSlicePaused]);
 
   useEffect(() => {
@@ -206,10 +207,10 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   }, [world.phase, active.setPaused]);
 
   useEffect(() => {
-    setSoundBackground(AppState.currentState !== 'active');
+    soundAppState(AppState.currentState);
     const subscription = AppState.addEventListener('change', (next) => {
-      appActiveRef.current = next === 'active';
-      setSoundBackground(next !== 'active');
+      appActiveRef.current = next !== 'background';
+      soundAppState(next);
       if (next !== 'active') persistRef.current();
     });
     return () => subscription.remove();

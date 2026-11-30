@@ -365,7 +365,7 @@ export function bearSprite(facing, k, frame = -1) {
 
 /**
  * The still is the idle frame. A negative frame selects it.
- * Walk frames play while the lizard is creeping or dashing.
+ * Walk frames play while the lizard is creeping.
  * @param {string} facing
  * @param {number} k
  * @param {number} [frame]

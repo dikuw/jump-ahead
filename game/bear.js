@@ -8,7 +8,8 @@
 
 import { isSolid } from '../content/tiles.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
-import { TILE, moveBody, overlapsSolid } from './collision.js';
+import { bodyRect } from './combat.js';
+import { TILE, moveBody } from './collision.js';
 import { COLS, ROWS } from './constants.js';
 import { facingFromVector } from './input.js';
 
@@ -20,17 +21,18 @@ export const BEAR_TILES_PER_SECOND = 0.8;
 export const BEAR_AGGRO_TILES = 6;
 /** Chase ends when the hero is farther than this. Exactly 9 still chases. */
 export const BEAR_LEASH_TILES = 9;
-/** Chase becomes a lunge at this range. Exactly 2 counts. */
-export const BEAR_LUNGE_RANGE_TILES = 2;
-/** Straight-line lunge length, in tiles. */
-export const BEAR_LUNGE_TILES = 1.5;
-/** Tiles per second during the lunge. */
-export const BEAR_LUNGE_TILES_PER_SECOND = 4;
-/** Standing flash before the lunge. */
-export const BEAR_FLASH_SECONDS = 0.4;
-/** White, then normal, each this long, twice. */
-export const BEAR_FLASH_BLINK = 0.1;
-/** Standing still after the lunge, then back to chase. */
+/** Chase becomes a swipe at this range. Exactly 1.7 counts. */
+export const BEAR_SWIPE_RANGE_TILES = 1.7;
+/** Standing rear-back before the swipe. The sprite shifts; the hitbox does not. */
+export const BEAR_WINDUP_SECONDS = 0.5;
+/** One source pixel, opposite the locked facing. */
+export const BEAR_REAR_PX = 1;
+/** The claw is in front of the bear for this long. Three frames, one each tenth. */
+export const BEAR_SWIPE_SECONDS = 0.3;
+export const BEAR_SWIPE_FRAME_SECONDS = 0.1;
+/** The swipe picture and its hit box. */
+export const BEAR_SWIPE_SIZE = 24;
+/** Standing still after the swipe, then back to chase. */
 export const BEAR_RECOVER_SECONDS = 1;
 /** About a quarter of the screens that are not the start. */
 export const BEAR_SCREEN_CHANCE = 0.25;
@@ -41,7 +43,7 @@ export const BEAR_FRAME_SECONDS = 1 / 3;
 
 /**
  * @typedef {'up' | 'down' | 'left' | 'right'} Facing
- * @typedef {'idle' | 'chase' | 'flash' | 'lunge' | 'recover'} BearPhase
+ * @typedef {'idle' | 'chase' | 'windup' | 'swipe' | 'recover'} BearPhase
  * @typedef {{
  *   id: string,
  *   alive: boolean,
@@ -53,11 +55,6 @@ export const BEAR_FRAME_SECONDS = 1 / 3;
  *   flash: number,
  *   phase: BearPhase,
  *   phaseTime: number,
- *   aimX: number,
- *   aimY: number,
- *   lungeUx: number,
- *   lungeUy: number,
- *   lungeLeft: number,
  * }} Bear
  * @typedef {{ north: number | null, south: number | null, west: number | null, east: number | null }} BearGaps
  * @typedef {{
@@ -85,11 +82,11 @@ export function bearDistance(ax, ay, bx, by) {
 }
 
 /**
- * Still is -1. Walk frames are 0..3, and only while the chase or the lunge is moving.
+ * Still is -1. Walk frames are 0..3, and only while the chase is moving.
  * @param {{ phase?: string, walk?: number }} bear
  */
 export function bearFrame(bear) {
-  if (bear.phase !== 'chase' && bear.phase !== 'lunge') return -1;
+  if (bear.phase !== 'chase') return -1;
   const walk = bear.walk ?? 0;
   if (walk <= 0) return -1;
   return Math.floor(walk / BEAR_FRAME_SECONDS) % 4;
@@ -185,8 +182,8 @@ export function bearForEntry(world, seed, screenCol, screenRow, entry, killed) {
 }
 
 /**
- * Idle, chase, flash, lunge, recover. A sword hit is applied by the caller
- * and does not cancel the phase.
+ * Idle, chase, windup, swipe, recover. A sword hit is applied by the caller
+ * and does not cancel the phase. Facing locks when the windup starts.
  * @param {Bear} bear
  * @param {{ x: number, y: number }} hero
  * @param {number} dtSeconds
@@ -206,29 +203,31 @@ export function stepBear(bear, hero, dtSeconds, tiles) {
     }
     if (next.phase === 'chase') {
       if (dist > BEAR_LEASH_TILES) return { ...next, phase: 'idle', phaseTime: 0, walk: 0 };
-      if (dist <= BEAR_LUNGE_RANGE_TILES) {
+      if (dist <= BEAR_SWIPE_RANGE_TILES + 1e-9) {
         next = {
           ...next,
-          phase: 'flash',
+          phase: 'windup',
           phaseTime: 0,
           walk: 0,
-          aimX: hero.x,
-          aimY: hero.y,
+          facing: facingFromVector(hero.x - next.x, hero.y - next.y, next.facing),
         };
         continue;
       }
       return chase(next, hero, left, tiles);
     }
-    if (next.phase === 'flash') {
-      const need = BEAR_FLASH_SECONDS - next.phaseTime;
+    if (next.phase === 'windup') {
+      const need = BEAR_WINDUP_SECONDS - next.phaseTime;
       if (left < need) return { ...next, phaseTime: next.phaseTime + left, walk: 0 };
       left -= need;
-      next = beginLunge(next);
+      next = { ...next, phase: 'swipe', phaseTime: 0, walk: 0 };
       continue;
     }
-    if (next.phase === 'lunge') {
-      const moved = advanceLunge(next, left, tiles);
-      return moved;
+    if (next.phase === 'swipe') {
+      const need = BEAR_SWIPE_SECONDS - next.phaseTime;
+      if (left < need) return { ...next, phaseTime: next.phaseTime + left, walk: 0 };
+      left -= need;
+      next = { ...next, phase: 'recover', phaseTime: 0, walk: 0 };
+      continue;
     }
     const need = BEAR_RECOVER_SECONDS - next.phaseTime;
     if (left < need) return { ...next, phaseTime: next.phaseTime + left, walk: 0 };
@@ -353,11 +352,6 @@ function makeBear(id, tile) {
     flash: 0,
     phase: 'idle',
     phaseTime: 0,
-    aimX: 0,
-    aimY: 0,
-    lungeUx: 0,
-    lungeUy: 0,
-    lungeLeft: 0,
   };
 }
 
@@ -388,83 +382,42 @@ function chase(bear, hero, dtSeconds, tiles) {
 }
 
 /**
- * Aim at the hero's position from when the flash began.
- * @param {Bear} bear
- * @returns {Bear}
+ * One source pixel opposite the locked facing, and only during the windup.
+ * @param {Pick<Bear, 'phase' | 'facing'>} bear
+ * @returns {{ x: number, y: number }}
  */
-function beginLunge(bear) {
-  const dx = bear.aimX - bear.x;
-  const dy = bear.aimY - bear.y;
-  const len = Math.hypot(dx, dy);
-  if (len < 1e-6) {
-    return { ...bear, phase: 'recover', phaseTime: 0, walk: 0, lungeLeft: 0, lungeUx: 0, lungeUy: 0 };
-  }
-  return {
-    ...bear,
-    phase: 'lunge',
-    phaseTime: 0,
-    walk: 0,
-    lungeUx: dx / len,
-    lungeUy: dy / len,
-    lungeLeft: BEAR_LUNGE_TILES * TILE,
-    facing: facingFromVector(dx, dy, bear.facing),
-  };
+export function bearRearOffset(bear) {
+  if (bear.phase !== 'windup') return { x: 0, y: 0 };
+  if (bear.facing === 'left') return { x: BEAR_REAR_PX, y: 0 };
+  if (bear.facing === 'right') return { x: -BEAR_REAR_PX, y: 0 };
+  if (bear.facing === 'up') return { x: 0, y: BEAR_REAR_PX };
+  return { x: 0, y: -BEAR_REAR_PX };
 }
 
 /**
- * Straight line. A blocking tile, including the screen edge, stops it.
- * Leftover time after the stop starts the recovery.
- * @param {Bear} bear
- * @param {number} dtSeconds
- * @param {string[][]} tiles
- * @returns {Bear}
+ * Claw frame 0, 1, or 2 while the swipe is active. Otherwise -1.
+ * @param {Pick<Bear, 'phase' | 'phaseTime'>} bear
  */
-function advanceLunge(bear, dtSeconds, tiles) {
-  const speed = BEAR_LUNGE_TILES_PER_SECOND * TILE;
-  let x = bear.x;
-  let y = bear.y;
-  let leftDist = bear.lungeLeft;
-  let time = dtSeconds;
-  let blocked = false;
-  const ux = bear.lungeUx;
-  const uy = bear.lungeUy;
-  while (leftDist >= 1 && time * speed >= 1) {
-    if (overlapsSolid(x + ux, y + uy, tiles)) {
-      blocked = true;
-      break;
-    }
-    x += ux;
-    y += uy;
-    leftDist -= 1;
-    time -= 1 / speed;
-  }
-  if (!blocked && leftDist > 1e-4 && time > 1e-9) {
-    const frac = Math.min(leftDist, time * speed);
-    const nx = x + ux * frac;
-    const ny = y + uy * frac;
-    if (overlapsSolid(nx, ny, tiles)) blocked = true;
-    else {
-      x = nx;
-      y = ny;
-      leftDist -= frac;
-      time -= frac / speed;
-    }
-  }
-  const facing = facingFromVector(ux, uy, bear.facing);
-  if (blocked || leftDist <= 1e-3) {
-    const recover = Math.max(0, time);
-    if (recover >= BEAR_RECOVER_SECONDS) {
-      return { ...bear, x, y, facing, walk: 0, phase: 'chase', phaseTime: 0, lungeLeft: 0 };
-    }
-    return { ...bear, x, y, facing, walk: 0, phase: 'recover', phaseTime: recover, lungeLeft: 0 };
-  }
-  return {
-    ...bear,
-    x,
-    y,
-    facing,
-    walk: bear.walk + (dtSeconds - time),
-    phase: 'lunge',
-    lungeLeft: leftDist,
-  };
+export function bearSwipeFrame(bear) {
+  if (bear.phase !== 'swipe') return -1;
+  const index = Math.floor((bear.phaseTime ?? 0) / BEAR_SWIPE_FRAME_SECONDS);
+  return Math.min(2, Math.max(0, index));
+}
+
+/**
+ * 24×24 in front of the bear's 12×12 box. Its near edge touches that box.
+ * Null outside the swipe. The box itself does not move.
+ * @param {Pick<Bear, 'phase' | 'facing' | 'x' | 'y'>} bear
+ * @returns {{ x: number, y: number, w: number, h: number } | null}
+ */
+export function bearSwipeRect(bear) {
+  if (bear.phase !== 'swipe') return null;
+  const box = bodyRect(bear.x, bear.y);
+  const size = BEAR_SWIPE_SIZE;
+  const midX = box.x + box.w / 2;
+  const midY = box.y + box.h / 2;
+  if (bear.facing === 'right') return { x: box.x + box.w, y: midY - size / 2, w: size, h: size };
+  if (bear.facing === 'left') return { x: box.x - size, y: midY - size / 2, w: size, h: size };
+  if (bear.facing === 'down') return { x: midX - size / 2, y: box.y + box.h, w: size, h: size };
+  return { x: midX - size / 2, y: box.y - size, w: size, h: size };
 }

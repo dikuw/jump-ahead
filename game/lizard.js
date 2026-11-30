@@ -8,7 +8,7 @@
 
 import { isSolid } from '../content/tiles.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
-import { TILE, moveBody, overlapsSolid } from './collision.js';
+import { TILE, moveBody } from './collision.js';
 import { COLS, ROWS } from './constants.js';
 import { facingFromVector } from './input.js';
 import { bearScreenKey, bearSpawns } from './bear.js';
@@ -24,17 +24,22 @@ export const LIZARD_CREEP_TILES_PER_SECOND = 1.2;
 export const LIZARD_AGGRO_TILES = 6;
 /** Creep ends when the hero is farther than this. Exactly 8 still creeps. */
 export const LIZARD_LEASH_TILES = 8;
-/** Creep becomes a dash at this range. Exactly 4 counts. */
-export const LIZARD_DASH_RANGE_TILES = 4;
-/** Straight-line dash length, in tiles. */
-export const LIZARD_DASH_TILES = 4;
-/** Tiles per second during the dash. */
-export const LIZARD_DASH_TILES_PER_SECOND = 7;
-/** Standing flash before the dash. */
-export const LIZARD_FLASH_SECONDS = 0.5;
-/** White, then normal, each this long, through the flash. */
-export const LIZARD_FLASH_BLINK = 0.1;
-/** Standing still after the dash, then creep or idle by distance. */
+/** Creep becomes a tongue attack at this range. Exactly 4 counts. */
+export const LIZARD_TONGUE_RANGE_TILES = 4;
+/** Two flicks. Each grows for 0.1s and shrinks for 0.1s. */
+export const LIZARD_FLICK_SECONDS = 0.4;
+export const LIZARD_FLICK_GROW_SECONDS = 0.1;
+export const LIZARD_FLICK_SHRINK_SECONDS = 0.1;
+export const LIZARD_FLICK_TILES = 1;
+/** The long tongue. Grow, hold, then retract. */
+export const LIZARD_TONGUE_SECONDS = 0.5;
+export const LIZARD_TONGUE_GROW_SECONDS = 0.15;
+export const LIZARD_TONGUE_HOLD_SECONDS = 0.15;
+export const LIZARD_TONGUE_RETRACT_SECONDS = 0.2;
+export const LIZARD_TONGUE_TILES = 4;
+/** Hit thickness, in source pixels. The picture can be taller. */
+export const LIZARD_TONGUE_THICKNESS = 3;
+/** Standing still after the tongue, then creep or idle by distance. */
 export const LIZARD_RECOVER_SECONDS = 1;
 /** About a fifth of the screens that are not the start. */
 export const LIZARD_SCREEN_CHANCE = 0.2;
@@ -45,7 +50,7 @@ export const LIZARD_FRAME_SECONDS = 1 / 6;
 
 /**
  * @typedef {'up' | 'down' | 'left' | 'right'} Facing
- * @typedef {'idle' | 'creep' | 'flash' | 'dash' | 'recover'} LizardPhase
+ * @typedef {'idle' | 'creep' | 'flick' | 'tongue' | 'recover'} LizardPhase
  * @typedef {{
  *   id: string,
  *   alive: boolean,
@@ -57,11 +62,6 @@ export const LIZARD_FRAME_SECONDS = 1 / 6;
  *   flash: number,
  *   phase: LizardPhase,
  *   phaseTime: number,
- *   aimX: number,
- *   aimY: number,
- *   dashUx: number,
- *   dashUy: number,
- *   dashLeft: number,
  * }} Lizard
  * @typedef {{ col: number, row: number } | null} SpawnTile
  * @typedef {{
@@ -90,11 +90,11 @@ export function lizardBodyRect(x, y) {
 }
 
 /**
- * Still is -1. Walk frames are 0..3, and only while the creep or the dash is moving.
+ * Still is -1. Walk frames are 0..3, and only while the creep is moving.
  * @param {{ phase?: string, walk?: number }} lizard
  */
 export function lizardFrame(lizard) {
-  if (lizard.phase !== 'creep' && lizard.phase !== 'dash') return -1;
+  if (lizard.phase !== 'creep') return -1;
   const walk = lizard.walk ?? 0;
   if (walk <= 0) return -1;
   return Math.floor(walk / LIZARD_FRAME_SECONDS) % 4;
@@ -153,8 +153,8 @@ export function lizardForEntry(world, seed, screenCol, screenRow, entry, killed,
 }
 
 /**
- * Idle, creep, flash, dash, recover. A sword hit is applied by the caller
- * and does not cancel the phase.
+ * Idle, creep, flick, tongue, recover. A sword hit is applied by the caller
+ * and does not cancel the phase. Facing locks when the flick starts.
  * @param {Lizard} lizard
  * @param {{ x: number, y: number }} hero
  * @param {number} dtSeconds
@@ -174,27 +174,32 @@ export function stepLizard(lizard, hero, dtSeconds, tiles) {
     }
     if (next.phase === 'creep') {
       if (dist > LIZARD_LEASH_TILES) return { ...next, phase: 'idle', phaseTime: 0, walk: 0 };
-      if (dist <= LIZARD_DASH_RANGE_TILES) {
+      if (dist <= LIZARD_TONGUE_RANGE_TILES) {
         next = {
           ...next,
-          phase: 'flash',
+          phase: 'flick',
           phaseTime: 0,
           walk: 0,
-          aimX: hero.x,
-          aimY: hero.y,
+          facing: facingFromVector(hero.x - next.x, hero.y - next.y, next.facing),
         };
         continue;
       }
       return creep(next, hero, left, tiles);
     }
-    if (next.phase === 'flash') {
-      const need = LIZARD_FLASH_SECONDS - next.phaseTime;
+    if (next.phase === 'flick') {
+      const need = LIZARD_FLICK_SECONDS - next.phaseTime;
       if (left < need) return { ...next, phaseTime: next.phaseTime + left, walk: 0 };
       left -= need;
-      next = beginDash(next);
+      next = { ...next, phase: 'tongue', phaseTime: 0, walk: 0 };
       continue;
     }
-    if (next.phase === 'dash') return advanceDash(next, left, tiles);
+    if (next.phase === 'tongue') {
+      const need = LIZARD_TONGUE_SECONDS - next.phaseTime;
+      if (left < need) return { ...next, phaseTime: next.phaseTime + left, walk: 0 };
+      left -= need;
+      next = { ...next, phase: 'recover', phaseTime: 0, walk: 0 };
+      continue;
+    }
     const need = LIZARD_RECOVER_SECONDS - next.phaseTime;
     if (left < need) return { ...next, phaseTime: next.phaseTime + left, walk: 0 };
     left -= need;
@@ -333,11 +338,6 @@ function makeLizard(id, tile) {
     flash: 0,
     phase: 'idle',
     phaseTime: 0,
-    aimX: 0,
-    aimY: 0,
-    dashUx: 0,
-    dashUy: 0,
-    dashLeft: 0,
   };
 }
 
@@ -368,83 +368,115 @@ function creep(lizard, hero, dtSeconds, tiles) {
 }
 
 /**
- * Aim at the hero's position from when the flash began.
- * @param {Lizard} lizard
- * @returns {Lizard}
+ * The middle of the sprite edge the tongue leaves from.
+ * @param {number} x
+ * @param {number} y
+ * @param {Facing} facing
  */
-function beginDash(lizard) {
-  const dx = lizard.aimX - lizard.x;
-  const dy = lizard.aimY - lizard.y;
-  const len = Math.hypot(dx, dy);
-  if (len < 1e-6) {
-    return { ...lizard, phase: 'recover', phaseTime: 0, walk: 0, dashLeft: 0, dashUx: 0, dashUy: 0 };
-  }
-  return {
-    ...lizard,
-    phase: 'dash',
-    phaseTime: 0,
-    walk: 0,
-    dashUx: dx / len,
-    dashUy: dy / len,
-    dashLeft: LIZARD_DASH_TILES * TILE,
-    facing: facingFromVector(dx, dy, lizard.facing),
-  };
+export function lizardMouth(x, y, facing) {
+  if (facing === 'right') return { x: x + TILE, y: y + TILE / 2 };
+  if (facing === 'left') return { x, y: y + TILE / 2 };
+  if (facing === 'down') return { x: x + TILE / 2, y: y + TILE };
+  return { x: x + TILE / 2, y };
 }
 
 /**
- * Straight line. A blocking tile, including the screen edge, stops it.
- * Leftover time after the stop starts the recovery.
- * @param {Lizard} lizard
- * @param {number} dtSeconds
- * @param {string[][]} tiles
- * @returns {Lizard}
+ * Unblocked length in tiles. Flicks are visual. The attack tongue is the hit.
+ * @param {Pick<Lizard, 'phase' | 'phaseTime'>} lizard
  */
-function advanceDash(lizard, dtSeconds, tiles) {
-  const speed = LIZARD_DASH_TILES_PER_SECOND * TILE;
-  let x = lizard.x;
-  let y = lizard.y;
-  let leftDist = lizard.dashLeft;
-  let time = dtSeconds;
-  let blocked = false;
-  const ux = lizard.dashUx;
-  const uy = lizard.dashUy;
-  while (leftDist >= 1 && time * speed >= 1) {
-    if (overlapsSolid(x + ux, y + uy, tiles)) {
-      blocked = true;
-      break;
+export function lizardTongueTiles(lizard) {
+  const t = lizard.phaseTime ?? 0;
+  if (lizard.phase === 'flick') {
+    const cycle = LIZARD_FLICK_GROW_SECONDS + LIZARD_FLICK_SHRINK_SECONDS;
+    const local = t % cycle;
+    if (local <= LIZARD_FLICK_GROW_SECONDS) {
+      return (local / LIZARD_FLICK_GROW_SECONDS) * LIZARD_FLICK_TILES;
     }
-    x += ux;
-    y += uy;
-    leftDist -= 1;
-    time -= 1 / speed;
+    const shrink = (local - LIZARD_FLICK_GROW_SECONDS) / LIZARD_FLICK_SHRINK_SECONDS;
+    return Math.max(0, (1 - shrink) * LIZARD_FLICK_TILES);
   }
-  if (!blocked && leftDist > 1e-4 && time > 1e-9) {
-    const frac = Math.min(leftDist, time * speed);
-    const nx = x + ux * frac;
-    const ny = y + uy * frac;
-    if (overlapsSolid(nx, ny, tiles)) blocked = true;
-    else {
-      x = nx;
-      y = ny;
-      leftDist -= frac;
-      time -= frac / speed;
-    }
+  if (lizard.phase !== 'tongue') return 0;
+  if (t <= LIZARD_TONGUE_GROW_SECONDS) return (t / LIZARD_TONGUE_GROW_SECONDS) * LIZARD_TONGUE_TILES;
+  const holdEnd = LIZARD_TONGUE_GROW_SECONDS + LIZARD_TONGUE_HOLD_SECONDS;
+  if (t <= holdEnd) return LIZARD_TONGUE_TILES;
+  const retract = (t - holdEnd) / LIZARD_TONGUE_RETRACT_SECONDS;
+  return Math.max(0, (1 - retract) * LIZARD_TONGUE_TILES);
+}
+
+/**
+ * Source pixels of tongue after a tree, rock, bush, water, or wall cuts it.
+ * The screen edge counts as a wall. The lizard's own tile does not.
+ * @param {Pick<Lizard, 'phase' | 'phaseTime' | 'x' | 'y' | 'facing'>} lizard
+ * @param {string[][]} tiles
+ */
+export function lizardTonguePixels(lizard, tiles) {
+  const wanted = lizardTongueTiles(lizard) * TILE;
+  if (wanted <= 0) return 0;
+  return tongueClearance(lizard.x, lizard.y, lizard.facing, wanted, tiles);
+}
+
+/**
+ * 3px thick, as long as the attack tongue. Null during a flick and at length 0.
+ * @param {Pick<Lizard, 'phase' | 'phaseTime' | 'x' | 'y' | 'facing'>} lizard
+ * @param {string[][]} tiles
+ * @returns {{ x: number, y: number, w: number, h: number } | null}
+ */
+export function lizardTongueRect(lizard, tiles) {
+  if (lizard.phase !== 'tongue') return null;
+  const length = lizardTonguePixels(lizard, tiles);
+  if (length <= 0) return null;
+  const mouth = lizardMouth(lizard.x, lizard.y, lizard.facing);
+  const thick = LIZARD_TONGUE_THICKNESS;
+  if (lizard.facing === 'right') return { x: mouth.x, y: mouth.y - thick / 2, w: length, h: thick };
+  if (lizard.facing === 'left') return { x: mouth.x - length, y: mouth.y - thick / 2, w: length, h: thick };
+  if (lizard.facing === 'down') return { x: mouth.x - thick / 2, y: mouth.y, w: thick, h: length };
+  return { x: mouth.x - thick / 2, y: mouth.y - length, w: thick, h: length };
+}
+
+/**
+ * Distance to the near edge of the first blocking tile, or `wanted`.
+ * @param {number} x
+ * @param {number} y
+ * @param {Facing} facing
+ * @param {number} wanted
+ * @param {string[][]} tiles
+ */
+function tongueClearance(x, y, facing, wanted, tiles) {
+  const mouth = lizardMouth(x, y, facing);
+  const dir = facing === 'left' ? { x: -1, y: 0 } : facing === 'right' ? { x: 1, y: 0 } : facing === 'up' ? { x: 0, y: -1 } : { x: 0, y: 1 };
+  const steps = Math.ceil(wanted);
+  for (let i = 1; i <= steps; i += 1) {
+    const d = Math.min(wanted, i);
+    const cell = enteredTile(mouth.x + dir.x * d, mouth.y + dir.y * d, facing, tiles);
+    if (!cell.blocked) continue;
+    const edge =
+      facing === 'right'
+        ? cell.col * TILE - mouth.x
+        : facing === 'left'
+          ? mouth.x - (cell.col + 1) * TILE
+          : facing === 'down'
+            ? cell.row * TILE - mouth.y
+            : mouth.y - (cell.row + 1) * TILE;
+    return Math.max(0, Math.min(wanted, edge));
   }
-  const facing = facingFromVector(ux, uy, lizard.facing);
-  if (blocked || leftDist <= 1e-3) {
-    const recover = Math.max(0, time);
-    if (recover >= LIZARD_RECOVER_SECONDS) {
-      return { ...lizard, x, y, facing, walk: 0, phase: 'creep', phaseTime: 0, dashLeft: 0 };
-    }
-    return { ...lizard, x, y, facing, walk: 0, phase: 'recover', phaseTime: recover, dashLeft: 0 };
-  }
-  return {
-    ...lizard,
-    x,
-    y,
-    facing,
-    walk: lizard.walk + (dtSeconds - time),
-    phase: 'dash',
-    dashLeft: leftDist,
-  };
+  return wanted;
+}
+
+/**
+ * A point on a tile boundary belongs to the tile the tongue is entering.
+ * Off the screen is a wall.
+ * @param {number} px
+ * @param {number} py
+ * @param {Facing} facing
+ * @param {string[][]} tiles
+ */
+function enteredTile(px, py, facing, tiles) {
+  let col = Math.floor(px / TILE);
+  let row = Math.floor(py / TILE);
+  if (facing === 'left' && px % TILE === 0) col -= 1;
+  if (facing === 'up' && py % TILE === 0) row -= 1;
+  const cols = tiles[0]?.length ?? 0;
+  const rows = tiles.length;
+  if (col < 0 || row < 0 || col >= cols || row >= rows) return { blocked: true, col, row };
+  return { blocked: isSolid(tiles[row]?.[col]), col, row };
 }

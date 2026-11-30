@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Image, PixelRatio, Platform, Text, View, useWindowDimensions } from 'react-native';
+import { AppState, Image, PixelRatio, Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 
 import { palette } from '../../../content/palette.js';
 import { soundIdFor } from '../../../content/sounds.js';
-import { BEAR_FLASH_BLINK, bearFrame, bearSpawns } from '../../../game/bear.js';
-import { LIZARD_FLASH_BLINK, lizardFrame, lizardSpawns } from '../../../game/lizard.js';
-import { SPIDER_FLASH_BLINK, spiderFrame, spiderLift, spiderSpawns } from '../../../game/spider.js';
+import { bearFrame, bearRearOffset, bearSpawns, bearSwipeFrame, bearSwipeRect } from '../../../game/bear.js';
+import { lizardFrame, lizardMouth, lizardSpawns, lizardTonguePixels } from '../../../game/lizard.js';
+import { spiderCrouchPx, spiderFrame, spiderLift, spiderSpawns } from '../../../game/spider.js';
 import { COLS, ROWS, TILE, playfieldScale } from '../../../game/constants.js';
 import { motePlace, moteVisible } from '../../../game/dust.js';
 import { HERO_FLASH_SECONDS } from '../../../game/heroDeath.js';
@@ -18,12 +18,13 @@ import { beginOverworld, generateOverworld, handoffDirector, stepOverworld } fro
 import { MAX_HP } from '../../../game/sliceHero.js';
 import { formatClock, roundMinutes } from '../format.js';
 import { styles } from '../styles.js';
-import { playSound, setSoundBackground, setSoundPaused } from '../sounds.js';
+import { playSound, setSoundPaused, soundAppState } from '../sounds.js';
 import { useActiveClock } from '../useActiveClock.js';
 import { SliceControls } from './Controls.jsx';
 import { DeathGhostView } from './DeathGhost.jsx';
 import { OverworldLayer } from './OverworldLayer.jsx';
 import { writeSliceResume, SLICE_RESUME_VERSION } from './resume.js';
+import { ClawSwipe, Tongue } from './attacks.jsx';
 import { TileImage, bearSprite, heroSprite, lizardSprite, spiderSprite, spriteSource } from './sprites.jsx';
 
 const KEY_TO_DIR = {
@@ -122,7 +123,7 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
   const [walkFrame, setWalkFrame] = useState(0);
   const attackRef = useRef(false);
   const potionRef = useRef(false);
-  const appActiveRef = useRef(AppState.currentState === 'active');
+  const appActiveRef = useRef(AppState.currentState !== 'background');
   const orderRef = useRef(/** @type {string[]} */ ([]));
 
   const setMove = useCallback((vector) => {
@@ -140,6 +141,7 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
 
   useEffect(() => {
     if (resume) setSlicePaused(true);
+    else setSoundPaused(false);
   }, [resume, setSlicePaused]);
 
   useEffect(() => {
@@ -151,10 +153,10 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
   }, [state.phase, active.setPaused]);
 
   useEffect(() => {
-    setSoundBackground(AppState.currentState !== 'active');
+    soundAppState(AppState.currentState);
     const subscription = AppState.addEventListener('change', (next) => {
-      appActiveRef.current = next === 'active';
-      setSoundBackground(next !== 'active');
+      appActiveRef.current = next !== 'background';
+      soundAppState(next);
       if (next !== 'active') persistRef.current();
     });
     return () => subscription.remove();
@@ -421,22 +423,34 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
               if (!bear.alive) return null;
               const frame = bearFrame(bear);
               const source = bearSprite(bear.facing, scale, frame);
-              const telegraph =
-                bear.phase === 'flash' && Math.floor(bear.phaseTime / BEAR_FLASH_BLINK) % 2 === 0;
+              const rear = bearRearOffset(bear);
+              const pixel = Math.round((tilePoints / 16) * pixelRatio) / pixelRatio;
+              const swipeFrame = bearSwipeFrame(bear);
+              const swipe = bearSwipeRect(bear);
               return (
-                <View
-                  key={bear.id}
-                  pointerEvents="none"
-                  style={{
-                    position: 'absolute',
-                    left: snapPoints(bear.x, tilePoints, pixelRatio),
-                    top: snapPoints(bear.y, tilePoints, pixelRatio),
-                  }}>
-                  <TileImage source={source} size={tilePoints} />
-                  {telegraph || bear.flash > 0 ? (
-                    <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0 }}>
-                      <TileImage source={source} size={tilePoints} tint="#ffffff" />
-                    </View>
+                <View key={bear.id} pointerEvents="none">
+                  <View
+                    pointerEvents="none"
+                    style={{
+                      position: 'absolute',
+                      left: snapPoints(bear.x, tilePoints, pixelRatio) + rear.x * pixel,
+                      top: snapPoints(bear.y, tilePoints, pixelRatio) + rear.y * pixel,
+                    }}>
+                    <TileImage source={source} size={tilePoints} />
+                    {bear.flash > 0 ? (
+                      <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0 }}>
+                        <TileImage source={source} size={tilePoints} tint="#ffffff" />
+                      </View>
+                    ) : null}
+                  </View>
+                  {swipe && swipeFrame >= 0 ? (
+                    <ClawSwipe
+                      facing={bear.facing}
+                      frame={swipeFrame}
+                      left={snapPoints(swipe.x, tilePoints, pixelRatio)}
+                      top={snapPoints(swipe.y, tilePoints, pixelRatio)}
+                      pixel={pixel}
+                    />
                   ) : null}
                 </View>
               );
@@ -445,8 +459,6 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
               if (!lizard.alive) return null;
               const frame = lizardFrame(lizard);
               const source = lizardSprite(lizard.facing, scale, frame);
-              const telegraph =
-                lizard.phase === 'flash' && Math.floor(lizard.phaseTime / LIZARD_FLASH_BLINK) % 2 === 0;
               return (
                 <View
                   key={`lizard-${lizard.id}`}
@@ -457,7 +469,7 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
                     top: snapPoints(lizard.y, tilePoints, pixelRatio),
                   }}>
                   <TileImage source={source} size={tilePoints} />
-                  {telegraph || lizard.flash > 0 ? (
+                  {lizard.flash > 0 ? (
                     <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0 }}>
                       <TileImage source={source} size={tilePoints} tint="#ffffff" />
                     </View>
@@ -469,8 +481,6 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
               if (!spider.alive) return null;
               const frame = spiderFrame(spider);
               const source = spiderSprite(spider.facing, scale, frame);
-              const telegraph =
-                spider.phase === 'crouch' && Math.floor(spider.phaseTime / SPIDER_FLASH_BLINK) % 2 === 0;
               const pixel = Math.round((tilePoints / 16) * pixelRatio) / pixelRatio;
               return (
                 <View
@@ -479,15 +489,35 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
                   style={{
                     position: 'absolute',
                     left: snapPoints(spider.x, tilePoints, pixelRatio),
-                    top: snapPoints(spider.y, tilePoints, pixelRatio) - spiderLift(spider) * pixel,
+                    top:
+                      snapPoints(spider.y, tilePoints, pixelRatio) -
+                      spiderLift(spider) * pixel +
+                      spiderCrouchPx(spider) * pixel,
                   }}>
                   <TileImage source={source} size={tilePoints} />
-                  {telegraph || spider.flash > 0 ? (
+                  {spider.flash > 0 ? (
                     <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0 }}>
                       <TileImage source={source} size={tilePoints} tint="#ffffff" />
                     </View>
                   ) : null}
                 </View>
+              );
+            })}
+            {(state.lizards ?? []).map((lizard) => {
+              if (!lizard.alive) return null;
+              const length = lizardTonguePixels(lizard, screen.tiles);
+              if (length <= 0) return null;
+              const mouth = lizardMouth(lizard.x, lizard.y, lizard.facing);
+              const pixel = Math.round((tilePoints / 16) * pixelRatio) / pixelRatio;
+              return (
+                <Tongue
+                  key={`tongue-${lizard.id}`}
+                  facing={lizard.facing}
+                  length={length}
+                  left={snapPoints(mouth.x, tilePoints, pixelRatio)}
+                  top={snapPoints(mouth.y, tilePoints, pixelRatio)}
+                  pixel={pixel}
+                />
               );
             })}
             {(state.ghosts ?? []).map((ghost, index) => (

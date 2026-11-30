@@ -55,10 +55,15 @@ export function setSoundPaused(value) {
   paused = value;
 }
 
-/** Background cuts anything still playing, and blocks new sounds. */
+/** A real background cuts anything still playing and blocks new sounds. */
 export function setSoundBackground(value) {
   backgrounded = value;
   if (value) stopSounds();
+}
+
+/** Inactive and unknown still count as on screen. Only background mutes. */
+export function soundAppState(state) {
+  setSoundBackground(state === 'background');
 }
 
 export function stopSounds() {
@@ -90,14 +95,15 @@ export function playSound(id) {
   cursors[id] = cursor + 1;
   const player = list[cursor % list.length];
   player.volume = SFX_VOLUME;
-  const start = () => {
-    try {
-      player.play();
-    } catch {
-      /* no audio device */
-    }
-  };
-  const sought = player.seekTo(0);
-  if (sought && typeof sought.then === 'function') sought.then(start).catch(start);
-  else start();
+  try {
+    const sought = player.seekTo(0);
+    if (sought && typeof sought.catch === 'function') sought.catch(() => {});
+  } catch {
+    /* the clip can still play from the start */
+  }
+  try {
+    player.play();
+  } catch {
+    /* no audio device */
+  }
 }

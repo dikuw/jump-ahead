@@ -827,6 +827,13 @@ test('the maiden blocks the hero, and the rescue text ends the run', () => {
     { move: null, attack: false, interact: true },
     1 / 60,
   );
+  const nudged = stepWorld(
+    { ...room, hero: beside },
+    { move: { x: 0, y: 1 }, attack: false, interact: true },
+    1 / 60,
+  );
+  assert.equal(nudged.world.sign, MAIDEN_LINES[0]);
+  assert.equal(nudged.world.maidenLine, 0);
   assert.equal(opened.world.sign, MAIDEN_LINES[0]);
   assert.equal(opened.world.maidenLine, 0);
   assert.equal(opened.world.runComplete, false);

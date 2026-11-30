@@ -21,10 +21,9 @@ export const SPIDER_HIT_W = 12;
 export const SPIDER_HIT_H = 12;
 /** Idle until the hero is this close. Exactly 5 counts as close. */
 export const SPIDER_AGGRO_TILES = 5;
-/** Standing flash before the leap. */
-export const SPIDER_FLASH_SECONDS = 0.4;
-/** White, then normal, each this long, twice. */
-export const SPIDER_FLASH_BLINK = 0.1;
+/** Crouch before the leap. The sprite drops one source pixel. The hitbox does not. */
+export const SPIDER_CROUCH_SECONDS = 0.4;
+export const SPIDER_CROUCH_PX = 1;
 /** Straight leap, at most this many tiles, and never past the aimed spot. */
 export const SPIDER_LEAP_TILES = 3;
 /** The whole leap, short or long, takes this long unless a wall stops it. */
@@ -91,13 +90,21 @@ export function spiderBodyRect(x, y) {
 
 /**
  * Source pixels above the ground sprite. A parabola: 0, then 6, then 0.
- * Recovery and the crouch stay on the ground.
+ * Recovery stays on the ground. The crouch is a separate one-pixel drop.
  * @param {{ phase?: string, phaseTime?: number }} spider
  */
 export function spiderLift(spider) {
   if (spider.phase !== 'leap') return 0;
   const t = Math.min(1, Math.max(0, (spider.phaseTime ?? 0) / SPIDER_LEAP_SECONDS));
   return 4 * SPIDER_LIFT_PX * t * (1 - t);
+}
+
+/**
+ * Source pixels added to the drawn Y during the crouch. The leap lift is separate.
+ * @param {{ phase?: string }} spider
+ */
+export function spiderCrouchPx(spider) {
+  return spider.phase === 'crouch' ? SPIDER_CROUCH_PX : 0;
 }
 
 /**
@@ -189,7 +196,7 @@ export function stepSpider(spider, hero, dtSeconds, tiles) {
       continue;
     }
     if (next.phase === 'crouch') {
-      const need = SPIDER_FLASH_SECONDS - next.phaseTime;
+      const need = SPIDER_CROUCH_SECONDS - next.phaseTime;
       if (left < need) return { ...next, phaseTime: next.phaseTime + left, walk: 0 };
       left -= need;
       next = beginLeap(next);

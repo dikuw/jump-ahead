@@ -13,15 +13,24 @@ import {
   BEAR_FRAME_SECONDS,
   BEAR_HP,
   BEAR_LEASH_TILES,
-  BEAR_LUNGE_TILES,
-  BEAR_LUNGE_TILES_PER_SECOND,
+  BEAR_REAR_PX,
+  BEAR_RECOVER_SECONDS,
+  BEAR_SWIPE_FRAME_SECONDS,
+  BEAR_SWIPE_RANGE_TILES,
+  BEAR_SWIPE_SECONDS,
+  BEAR_SWIPE_SIZE,
   BEAR_TILES_PER_SECOND,
+  BEAR_WINDUP_SECONDS,
   bearDistance,
   bearForEntry,
+  bearRearOffset,
   bearScreenKey,
   bearSpawns,
+  bearSwipeFrame,
+  bearSwipeRect,
   stepBear,
 } from './bear.js';
+import { bodyRect } from './combat.js';
 import { OVERWORLD_GRIDS, TILE } from './constants.js';
 import { frameAtDeath } from './deathGhost.js';
 import { makeDust } from './dust.js';
@@ -30,11 +39,16 @@ import { HEART_DROP_CHANCE, HEART_DROP_SECONDS, RESPAWN_HP } from './sliceWorld.
 
 const IDLE = { move: null, attack: false, usePotion: false };
 
-test('bear HP, speed, and lunge distance are the tuned constants', () => {
+test('bear HP, speed, and swipe timing are the tuned constants', () => {
   assert.equal(BEAR_HP, 2);
   assert.equal(BEAR_TILES_PER_SECOND, 0.8);
-  assert.equal(BEAR_LUNGE_TILES, 1.5);
-  assert.equal(BEAR_LUNGE_TILES_PER_SECOND, 4);
+  assert.equal(BEAR_SWIPE_RANGE_TILES, 1.7);
+  assert.equal(BEAR_WINDUP_SECONDS, 0.5);
+  assert.equal(BEAR_SWIPE_SECONDS, 0.3);
+  assert.equal(BEAR_SWIPE_FRAME_SECONDS, 0.1);
+  assert.equal(BEAR_RECOVER_SECONDS, 1);
+  assert.equal(BEAR_REAR_PX, 1);
+  assert.equal(BEAR_SWIPE_SIZE, 24);
   assert.equal(BEAR_AGGRO_TILES, 6);
   assert.equal(BEAR_LEASH_TILES, 9);
   assert.equal(HEART_DROP_CHANCE, 0.15);
@@ -96,7 +110,7 @@ test('seeds 1 to 50 have a bear on every grid besides the start screen', () => {
   }
 });
 
-test('a bear ignores the hero past 6 tiles, walks at 0.8, and lunges 1.5 tiles', () => {
+test('a bear ignores the hero past 6 tiles and walks at 0.8', () => {
   const tiles = openGrass();
   const home = { x: 48, y: 80, ...idleBear() };
   const far = stepBear(home, { x: home.x + (BEAR_AGGRO_TILES + 0.25) * TILE, y: home.y }, 1, tiles);
@@ -107,21 +121,48 @@ test('a bear ignores the hero past 6 tiles, walks at 0.8, and lunges 1.5 tiles',
   assert.equal(chased.phase, 'chase');
   assert.ok(Math.abs(chased.x - home.x - BEAR_TILES_PER_SECOND * TILE) < 0.05);
 
-  const closeHero = { x: home.x + TILE, y: home.y };
-  const flashing = stepBear(home, closeHero, 0.2, tiles);
-  assert.equal(flashing.phase, 'flash');
-  assert.equal(flashing.x, home.x);
-  assert.equal(flashing.aimX, closeHero.x);
-  const lunging = stepBear(flashing, { x: home.x - TILE * 3, y: home.y }, 0.2, tiles);
-  assert.equal(lunging.phase, 'lunge');
-  assert.equal(lunging.x, home.x);
-  assert.ok(lunging.lungeUx > 0);
-  const landed = stepBear(lunging, { x: home.x - TILE * 3, y: home.y }, BEAR_LUNGE_TILES / BEAR_LUNGE_TILES_PER_SECOND, tiles);
-  assert.ok(Math.abs(landed.x - home.x - BEAR_LUNGE_TILES * TILE) < 0.05);
-  assert.equal(landed.phase, 'recover');
-
   const leashed = stepBear({ ...home, phase: 'chase' }, { x: home.x + (BEAR_LEASH_TILES + 0.25) * TILE, y: home.y }, 0.1, tiles);
   assert.equal(leashed.phase, 'idle');
+});
+
+test('a bear swipe winds up, locks facing, hits a 24px box, then recovers', () => {
+  const tiles = openGrass();
+  const home = { x: 48, y: 80, ...idleBear() };
+  const closeHero = { x: home.x + BEAR_SWIPE_RANGE_TILES * TILE, y: home.y };
+  const winding = stepBear(home, closeHero, 0.2, tiles);
+  assert.equal(winding.phase, 'windup');
+  assert.equal(winding.x, home.x);
+  assert.equal(winding.facing, 'right');
+  assert.deepEqual(bearRearOffset(winding), { x: -BEAR_REAR_PX, y: 0 });
+  const held = stepBear(winding, { x: home.x - TILE * 3, y: home.y }, 0.2, tiles);
+  assert.equal(held.phase, 'windup');
+  assert.equal(held.facing, 'right');
+  assert.equal(held.x, home.x);
+
+  const swiping = stepBear({ ...winding, phaseTime: 0 }, closeHero, BEAR_WINDUP_SECONDS, tiles);
+  assert.equal(swiping.phase, 'swipe');
+  assert.equal(swiping.phaseTime, 0);
+  assert.equal(swiping.facing, 'right');
+  assert.equal(bearSwipeFrame(swiping), 0);
+  assert.equal(bearSwipeFrame({ ...swiping, phaseTime: BEAR_SWIPE_FRAME_SECONDS }), 1);
+  assert.equal(bearSwipeFrame({ ...swiping, phaseTime: BEAR_SWIPE_FRAME_SECONDS * 2 }), 2);
+  const box = bearSwipeRect(swiping);
+  const body = bodyRect(swiping.x, swiping.y);
+  assert.deepEqual(box, {
+    x: body.x + body.w,
+    y: body.y + body.h / 2 - BEAR_SWIPE_SIZE / 2,
+    w: BEAR_SWIPE_SIZE,
+    h: BEAR_SWIPE_SIZE,
+  });
+  assert.equal(bearSwipeRect(winding), null);
+
+  const recovering = stepBear(swiping, closeHero, BEAR_SWIPE_SECONDS, tiles);
+  assert.equal(recovering.phase, 'recover');
+  assert.equal(recovering.x, home.x);
+  assert.deepEqual(bearRearOffset(recovering), { x: 0, y: 0 });
+  const chasing = stepBear(recovering, closeHero, BEAR_RECOVER_SECONDS, tiles);
+  assert.equal(chasing.phase, 'chase');
+  assert.equal(chasing.x, home.x);
 });
 
 test('a bear stops at the screen edge instead of leaving through it', () => {
@@ -132,7 +173,7 @@ test('a bear stops at the screen edge instead of leaving through it', () => {
   assert.ok(next.x + 2 >= 0);
 });
 
-test('a sword hit during the flash does not cancel it, and two hits kill', () => {
+test('a sword hit during the windup does not cancel it, and two hits kill', () => {
   const world = generateOverworld(1, 10);
   const found = bearScreen(world, 1);
   assert.ok(found);
@@ -148,10 +189,10 @@ test('a sword hit during the flash does not cancel it, and two hits kill', () =>
   assert.equal(bear.hp, BEAR_HP);
   state = {
     ...state,
-    bears: [{ ...bear, x: state.hero.x + TILE, y: state.hero.y, phase: 'flash', phaseTime: 0.05, aimX: state.hero.x, aimY: state.hero.y }],
+    bears: [{ ...bear, x: state.hero.x + TILE, y: state.hero.y, phase: 'windup', phaseTime: 0.05, facing: 'left' }],
   };
   const hit = stepOverworld(world, state, { move: null, attack: true, usePotion: false }, 1 / 60);
-  assert.equal(hit.state.bears[0].phase, 'flash');
+  assert.equal(hit.state.bears[0].phase, 'windup');
   assert.equal(hit.state.bears[0].hp, BEAR_HP - 1);
   assert.ok(hit.state.bears[0].phaseTime > 0.05);
 
@@ -336,7 +377,7 @@ test('the last heart plays the death pictures, then the hero returns with 3 hear
 test('an idle bear uses the still, and a walking bear uses the 3 fps strip', () => {
   assert.equal(frameAtDeath({ walk: 0, phase: 'idle' }, 'bear'), -1);
   assert.equal(frameAtDeath({ walk: BEAR_FRAME_SECONDS, phase: 'chase' }, 'bear'), 1);
-  assert.equal(frameAtDeath({ walk: 1, phase: 'flash' }, 'bear'), -1);
+  assert.equal(frameAtDeath({ walk: 1, phase: 'recover' }, 'bear'), -1);
   assert.equal(frameAtDeath({ walk: 0.25, phase: 'chase' }, 'monk'), 1);
   const dust = makeDust({ x: 0, y: 0, id: 'bear', facing: 'down', walk: 0, phase: 'idle' }, 'bear');
   assert.deepEqual(dust.motes.map((mote) => mote.color).slice(0, 2), dustColors('bear', 'down', -1));
@@ -414,10 +455,5 @@ function idleBear() {
     flash: 0,
     phase: 'idle',
     phaseTime: 0,
-    aimX: 0,
-    aimY: 0,
-    lungeUx: 0,
-    lungeUy: 0,
-    lungeLeft: 0,
   };
 }

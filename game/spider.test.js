@@ -16,7 +16,8 @@ import { HEART_DROP_CHANCE } from './sliceWorld.js';
 import {
   SPIDER_AGGRO_TILES,
   SPIDER_CLEAR_TILES,
-  SPIDER_FLASH_SECONDS,
+  SPIDER_CROUCH_PX,
+  SPIDER_CROUCH_SECONDS,
   SPIDER_FRAME_SECONDS,
   SPIDER_HEART_DROP_CHANCE,
   SPIDER_HIT_H,
@@ -28,6 +29,7 @@ import {
   SPIDER_RECOVER_SECONDS,
   SPIDER_SCREEN_CHANCE,
   spiderBodyRect,
+  spiderCrouchPx,
   spiderForEntry,
   spiderLift,
   spiderSpawns,
@@ -36,13 +38,14 @@ import {
 
 const IDLE = { move: null, attack: false, usePotion: false };
 
-test('spider HP, leap, flash, recovery, and heart chance match the constants', () => {
+test('spider HP, leap, crouch, recovery, and heart chance match the constants', () => {
   assert.equal(SPIDER_HP, 1);
   assert.equal(SPIDER_HIT_W, 12);
   assert.equal(SPIDER_HIT_H, 12);
   assert.equal(SPIDER_LEAP_TILES, 3);
   assert.equal(SPIDER_LEAP_SECONDS, 0.4);
-  assert.equal(SPIDER_FLASH_SECONDS, 0.4);
+  assert.equal(SPIDER_CROUCH_SECONDS, 0.4);
+  assert.equal(SPIDER_CROUCH_PX, 1);
   assert.equal(SPIDER_RECOVER_SECONDS, 1);
   assert.equal(SPIDER_AGGRO_TILES, 5);
   assert.equal(SPIDER_LIFT_PX, 6);
@@ -62,6 +65,9 @@ test('the leap lift is 0 at the ends, 6 px in the middle, and the hitbox stays o
   assert.equal(spiderLift({ phase: 'leap', phaseTime: SPIDER_LEAP_SECONDS }), 0);
   assert.equal(spiderLift({ phase: 'recover', phaseTime: 0 }), 0);
   assert.equal(spiderLift({ phase: 'crouch', phaseTime: SPIDER_LEAP_SECONDS / 2 }), 0);
+  assert.equal(spiderCrouchPx({ phase: 'crouch' }), SPIDER_CROUCH_PX);
+  assert.equal(spiderCrouchPx({ phase: 'leap' }), 0);
+  assert.equal(spiderCrouchPx({ phase: 'recover' }), 0);
   assert.deepEqual(spiderBodyRect(ground.x, ground.y), box);
 });
 
@@ -129,6 +135,7 @@ test('a spider ignores the hero past 5 tiles, then leaps 3 tiles or to the aimed
   assert.equal(crouching.x, home.x);
   assert.equal(crouching.aimX, close.x);
   assert.equal(spiderLift(crouching), 0);
+  assert.equal(spiderCrouchPx(crouching), SPIDER_CROUCH_PX);
 
   const leaping = stepSpider(crouching, { x: home.x + 10 * TILE, y: home.y }, 0.2, tiles);
   assert.equal(leaping.phase, 'leap');
@@ -145,7 +152,7 @@ test('a spider ignores the hero past 5 tiles, then leaps 3 tiles or to the aimed
   assert.ok(Math.abs(landed.x - home.x - SPIDER_LEAP_TILES * TILE) < 0.05);
 
   const aimed = { ...home, phase: 'crouch', phaseTime: 0, aimX: home.x + TILE, aimY: home.y };
-  const shortStart = stepSpider(aimed, { x: home.x + TILE, y: home.y }, SPIDER_FLASH_SECONDS, tiles);
+  const shortStart = stepSpider(aimed, { x: home.x + TILE, y: home.y }, SPIDER_CROUCH_SECONDS, tiles);
   const shortLand = stepSpider(shortStart, { x: home.x + TILE, y: home.y }, SPIDER_LEAP_SECONDS, tiles);
   assert.equal(shortLand.phase, 'recover');
   assert.ok(Math.abs(shortLand.x - home.x - TILE) < 0.05);
@@ -164,7 +171,7 @@ test('a spider ignores the hero past 5 tiles, then leaps 3 tiles or to the aimed
 test('a spider stops at the screen edge instead of leaving through it', () => {
   const tiles = openGrass();
   const edge = { x: 0, y: 80, ...idleSpider(), phase: 'crouch', phaseTime: 0, aimX: -TILE * 8, aimY: 80 };
-  const started = stepSpider(edge, { x: -TILE * 8, y: 80 }, SPIDER_FLASH_SECONDS, tiles);
+  const started = stepSpider(edge, { x: -TILE * 8, y: 80 }, SPIDER_CROUCH_SECONDS, tiles);
   const stopped = stepSpider(started, { x: -TILE * 8, y: 80 }, SPIDER_LEAP_SECONDS, tiles);
   assert.ok(stopped.x > -TILE);
   assert.ok(stopped.x + 2 >= 0);

@@ -12,8 +12,8 @@ import { isSolid } from '../content/tiles.js';
 import { nextSliceBeat } from '../content/sliceBeats.js';
 import { createRunState, recordBeat } from '../engine/director.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
-import { bearForEntry, stepBear } from './bear.js';
-import { lizardBodyRect, lizardForEntry, stepLizard } from './lizard.js';
+import { bearForEntry, bearSwipeRect, stepBear } from './bear.js';
+import { lizardBodyRect, lizardForEntry, lizardTongueRect, stepLizard } from './lizard.js';
 import { SPIDER_HEART_DROP_CHANCE, spiderBodyRect, spiderForEntry, stepSpider } from './spider.js';
 import {
   FLASH_SECONDS,
@@ -1016,10 +1016,42 @@ function fightBears(state, hero, tiles, events, dtSeconds) {
     }
   }
   if (hero.hp > 0 && hero.invuln <= 0) {
+    const swiping = bears.find((bear) => {
+      const box = bearSwipeRect(bear);
+      return box != null && rectsOverlap(bodyRect(hero.x, hero.y), box);
+    });
+    if (swiping) {
+      const hp = hero.hp - 1;
+      const knocked = knockback(hero.x, hero.y, awayFacing(swiping, hero), tiles);
+      hero = { ...hero, ...knocked, hp, invuln: HURT_INVULN };
+      events.push('hurt');
+      if (hp <= 0) {
+        events.push({ type: 'hero_died' });
+        lethal = true;
+      } else events.push({ type: 'hero_hurt' });
+    }
+  }
+  if (hero.hp > 0 && hero.invuln <= 0) {
     const touching = lizards.find((lizard) => rectsOverlap(bodyRect(hero.x, hero.y), lizardBodyRect(lizard.x, lizard.y)));
     if (touching) {
       const hp = hero.hp - 1;
       const knocked = knockback(hero.x, hero.y, awayFacing(touching, hero), tiles);
+      hero = { ...hero, ...knocked, hp, invuln: HURT_INVULN };
+      events.push('hurt');
+      if (hp <= 0) {
+        events.push({ type: 'hero_died' });
+        lethal = true;
+      } else events.push({ type: 'hero_hurt' });
+    }
+  }
+  if (hero.hp > 0 && hero.invuln <= 0) {
+    const licking = lizards.find((lizard) => {
+      const box = lizardTongueRect(lizard, tiles);
+      return box != null && rectsOverlap(bodyRect(hero.x, hero.y), box);
+    });
+    if (licking) {
+      const hp = hero.hp - 1;
+      const knocked = knockback(hero.x, hero.y, awayFacing(licking, hero), tiles);
       hero = { ...hero, ...knocked, hp, invuln: HURT_INVULN };
       events.push('hurt');
       if (hp <= 0) {
