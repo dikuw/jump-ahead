@@ -14,6 +14,9 @@ export const SOUND_FILES = {
   monk_death: 'monk_death.wav',
   archivist_death: 'archivist_death.wav',
   warden_death: 'warden_death.wav',
+  bear_death: 'bear_death.wav',
+  lizard_death: 'lizard_death.wav',
+  spider_death: 'spider_death.wav',
   hero_hurt: 'hero_hurt.wav',
   hero_death: 'hero_death.wav',
   heart_pickup: 'heart_pickup.wav',
@@ -45,6 +48,9 @@ export function soundIdFor(event) {
   if (event.type === 'enemy_died' && event.kind === 'monk') return 'monk_death';
   if (event.type === 'enemy_died' && event.kind === 'archivist') return 'archivist_death';
   if (event.type === 'enemy_died' && event.kind === 'warden') return 'warden_death';
+  if (event.type === 'enemy_died' && event.kind === 'bear') return 'bear_death';
+  if (event.type === 'enemy_died' && event.kind === 'lizard') return 'lizard_death';
+  if (event.type === 'enemy_died' && event.kind === 'spider') return 'spider_death';
   if (event.type === 'hero_hurt') return 'hero_hurt';
   if (event.type === 'hero_died') return 'hero_death';
   if (event.type === 'heart_pickup') return 'heart_pickup';

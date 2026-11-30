@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ROOMS, START_TILES } from '../content/rooms.js';
-import { heroHurtAllowed, soundIdFor } from '../content/sounds.js';
+import { SOUND_FILES, heroHurtAllowed, soundIdFor } from '../content/sounds.js';
 import { ART_SCALES, isSolid, nearestArtScale } from '../content/tiles.js';
 import { COLS, ROWS, TILE, playfieldScale } from './constants.js';
 import { knockback } from './combat.js';
@@ -1056,6 +1056,14 @@ test('a swing emits one sword sound, and each kill emits one death sound', () =>
   assert.equal(warden.world.boss.alive, false);
   assert.deepEqual(deaths(warden.events), ['warden']);
   assert.equal(soundIdFor(warden.events.find((event) => event?.type === 'enemy_died')), 'warden_death');
+});
+
+test('every enemy death has a sound', () => {
+  for (const kind of ['monk', 'archivist', 'warden', 'bear', 'lizard', 'spider']) {
+    const id = soundIdFor({ type: 'enemy_died', kind });
+    assert.equal(id, `${kind}_death`);
+    assert.equal(SOUND_FILES[id], `${kind}_death.wav`);
+  }
 });
 
 test('hurt, hearts, the door, and potions each emit one sound', () => {

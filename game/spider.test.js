@@ -170,7 +170,7 @@ test('a spider stops at the screen edge instead of leaving through it', () => {
   assert.ok(stopped.x + 2 >= 0);
 });
 
-test('a sword hit during recovery kills the spider and does not play another sound', () => {
+test('a sword hit during recovery kills the spider', () => {
   const found = spiderWithWestGap();
   assert.ok(found);
   const world = found.world;
@@ -198,7 +198,7 @@ test('a sword hit during recovery kills the spider and does not play another sou
   assert.equal(hit.state.ghosts[0].frame, -1);
   assert.equal(hit.state.dust.length, 1);
   assert.equal(hit.state.dust[0].motes.length, 6);
-  assert.equal(soundIdFor({ type: 'enemy_died', kind: 'spider' }), null);
+  assert.equal(soundIdFor({ type: 'enemy_died', kind: 'spider' }), 'spider_death');
   assert.equal(frameAtDeath({ walk: 0, phase: 'idle' }, 'spider'), -1);
   assert.equal(frameAtDeath({ walk: SPIDER_FRAME_SECONDS, phase: 'leap' }, 'spider'), 1);
   const dust = makeDust({ x: 0, y: 0, id: 'spider', facing: 'down', walk: 0, phase: 'idle' }, 'spider');

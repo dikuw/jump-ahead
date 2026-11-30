@@ -179,7 +179,7 @@ test('a sword hit during the flash does not cancel it, and two hits kill', () =>
   assert.equal(fighting.ghosts[0].kind, 'bear');
   assert.equal(fighting.dust.length, 1);
   assert.equal(fighting.dust[0].motes.length, 6);
-  assert.equal(soundIdFor({ type: 'enemy_died', kind: 'bear' }), null);
+  assert.equal(soundIdFor({ type: 'enemy_died', kind: 'bear' }), 'bear_death');
 });
 
 test('killed bears stay dead across a screen change and a resume', () => {

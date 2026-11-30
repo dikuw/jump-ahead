@@ -152,7 +152,7 @@ test('a lizard stops at the screen edge instead of leaving through it', () => {
   assert.ok(next.x + 2 >= 0);
 });
 
-test('a sword hit during the flash kills the lizard and does not play another sound', () => {
+test('a sword hit during the flash kills the lizard', () => {
   const found = lizardWithWestGap();
   assert.ok(found);
   const world = found.world;
@@ -179,7 +179,7 @@ test('a sword hit during the flash kills the lizard and does not play another so
   assert.equal(hit.state.ghosts[0].frame, -1);
   assert.equal(hit.state.dust.length, 1);
   assert.equal(hit.state.dust[0].motes.length, 6);
-  assert.equal(soundIdFor({ type: 'enemy_died', kind: 'lizard' }), null);
+  assert.equal(soundIdFor({ type: 'enemy_died', kind: 'lizard' }), 'lizard_death');
   assert.equal(frameAtDeath({ walk: 0, phase: 'idle' }, 'lizard'), -1);
   assert.equal(frameAtDeath({ walk: LIZARD_FRAME_SECONDS, phase: 'creep' }, 'lizard'), 1);
   const dust = makeDust({ x: 0, y: 0, id: 'lizard', facing: 'down', walk: 0, phase: 'idle' }, 'lizard');

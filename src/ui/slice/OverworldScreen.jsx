@@ -27,10 +27,6 @@ import { OverworldLayer } from './OverworldLayer.jsx';
 import { writeSliceResume, SLICE_RESUME_VERSION } from './resume.js';
 import { TileImage, bearSprite, heroSprite, lizardSprite, spiderSprite, spriteSource } from './sprites.jsx';
 
-let bearSoundNoted = false;
-let lizardSoundNoted = false;
-let spiderSoundNoted = false;
-
 const KEY_TO_DIR = {
   ArrowUp: 'up',
   ArrowDown: 'down',
@@ -233,36 +229,6 @@ export function OverworldScreen({ budget, onText, onQuit, onEnter, resume = null
         setWalkFrame(frame);
       }
       for (const event of events) {
-        if (
-          !bearSoundNoted &&
-          event &&
-          typeof event === 'object' &&
-          event.type === 'enemy_died' &&
-          event.kind === 'bear'
-        ) {
-          bearSoundNoted = true;
-          console.log('no sound mapped for bear');
-        }
-        if (
-          !lizardSoundNoted &&
-          event &&
-          typeof event === 'object' &&
-          event.type === 'enemy_died' &&
-          event.kind === 'lizard'
-        ) {
-          lizardSoundNoted = true;
-          console.log('no sound mapped for lizard');
-        }
-        if (
-          !spiderSoundNoted &&
-          event &&
-          typeof event === 'object' &&
-          event.type === 'enemy_died' &&
-          event.kind === 'spider'
-        ) {
-          spiderSoundNoted = true;
-          console.log('no sound mapped for spider');
-        }
         const sound = soundIdFor(event);
         if (sound) playSound(sound);
       }
