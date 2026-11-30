@@ -127,8 +127,22 @@ It stands on the still drawing until the hero is within 5 tiles. Exactly 5 count
 
 A heart drops on 20% of deaths. That is the monk's 15% plus 5 percentage points. The heart still lasts 8 seconds. A killed spider stays dead for the rest of the overworld. The list is `spidersKilled` on the save. An older save with no list is treated as no kills. Dust is 6 motes for 5 seconds. The two most common non-black colors on the down view are `#343448` and `#646484`. On the back and the sides they are `#343448` and `#f8f8f8`. The death picture is the 300 ms flash and dissolve. A spider death plays `spider_death.wav` once. The overworld console line also lists each screen's spider tile.
 
-`npm run simulate:slice` is still 4.93 / 831 and 9.78 / 984. `npm run simulate:overworld` still reports 10.5 s, 7.3 s, and 10.5 s. `npm run simulate` passed. This was not played on a phone. On a device, check that the spider ignores you past 5 tiles, the crouch flash is clear, the leap reads as a hop, you can sidestep it, and a sword hit lands during the 1 second afterward. The bear takes 2 sword hits. The lizard takes 1. The spider takes 1.
+`npm run simulate:overworld` still reports 10.5 s, 7.3 s, and 10.5 s. `npm run simulate` passed. The slice simulator numbers after the maiden room are in the Maiden section. This was not played on a phone. On a device, check that the spider ignores you past 5 tiles, the crouch flash is clear, the leap reads as a hop, you can sidestep it, and a sword hit lands during the 1 second afterward. The bear takes 2 sword hits. The lizard takes 1. The spider takes 1.
 
 ## Overworld death sounds
 
 Killing a bear, a lizard, or a spider plays `bear_death.wav`, `lizard_death.wav`, or `spider_death.wav`. The `{type:'enemy_died', kind}` event was already there. The mapping uses the same players as the monk, the archivist, and the warden: preloaded, four players, volume 0.8, silent when the phone is muted, silent while paused, and mixed with other audio. The "no sound mapped" console lines are gone. This was not played on a phone. Kill one of each and confirm the sound plays once.
+
+## Maiden
+
+The exit door now leads to one more room. The run ends there. The Warden room and the exit beat are otherwise the same. Wrap it up still goes to the Warden and then the exit. The maiden beat follows the exit, with estimates 0.2 / 0.3 / 0.5. It is not in the list the director chooses from, so wrap-up cannot skip it.
+
+The room is walls and floor, with the usual entry and no forward door. No enemies, pillars, decor, chest, or campfire. Tension tier 0. The maiden stands on column 5, row 7, which is the center column and four tiles up from the bottom wall. Her idle strip loops at 2 frames a second. She blocks movement with a 12 by 12 hitbox, centered. `maiden_clean.png` is scaled and not drawn. The prompt says to draw the idle strip.
+
+Facing her and pressing B opens the text box. The lines are "You came for me." and "Thank you, brave one." B advances one line at a time. Movement and the sword are disabled while the box is open. After the second line, the end screen title is "You rescued her!" The rest of that screen is unchanged, including Play again. B outside her tile does nothing. There is no new sound.
+
+Entering the room saves it. A relaunch resumes paused there, with her in place. The log adds `maiden_seconds` and `rescued`. Copy log includes them. The clock keeps running in the room.
+
+The Text game button and the Kenney credit are gone from the screens.
+
+`npm run simulate:slice` now fails the 5-minute window because of the added time. Mean active is 5.23, and 798/1000 runs are within ±0.75, which is 79.8% against the 80% line. It was 4.93 and 831/1000. The 10-minute run is mean active 10.08 and 985/1000 within ±1.50. Every run is boss, then exit, then maiden. The threshold was not loosened. `npm run simulate:overworld` is still 10.5 s, 7.3 s, and 10.5 s. `npm run simulate` passed. This was not played on a phone. Beat the Warden, take the exit, walk up to her, read both lines, see the end screen, and press Play again. Also kill the app in her room and resume.

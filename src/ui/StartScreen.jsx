@@ -3,7 +3,6 @@ import { Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 
-import { ART_CREDIT } from '../../content/art.js';
 import { SUPPORTED_BUDGETS } from '../../content/config.js';
 import { loadRuns } from './logs.js';
 import { styles } from './styles.js';
@@ -56,7 +55,6 @@ export function StartScreen({ saved, onStart, onSlice }) {
         ) : null}
       </View>
       <View style={styles.footer}>
-        <Text style={styles.credit}>{ART_CREDIT}</Text>
         <Text style={styles.muted}>
           {saved} {saved === 1 ? 'run' : 'runs'} saved
           {copied ? '  ·  Copied' : ''}

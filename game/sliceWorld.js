@@ -12,7 +12,8 @@
  * and any shot in flight is removed. Deaths in every other room respawn
  * the enemies at full health. The room's tier chooses which markers are
  * archivists, and a death keeps that choice.
- * The exit door does not load another room. It marks the run complete.
+ * The exit door loads the next room, the same way every other door does.
+ * The run ends in the maiden room, after her second line is dismissed.
  * The next room name comes from outside. This file does not pick an order.
  * Plain ESM: do not import React, React Native, or Expo.
  */
@@ -43,6 +44,7 @@ import {
 import { ghostsFromDeaths, makeGhost, stepGhosts } from './deathGhost.js';
 import { capDust, dustFromDeaths, makeDust, stepDust } from './dust.js';
 import { HERO_DEATH_SECONDS, HERO_FLASH_SECONDS, poseBones, spawnBones } from './heroDeath.js';
+import { MAIDEN_COL, MAIDEN_LINES, MAIDEN_ROW } from './maiden.js';
 import { createSliceHero, MAX_HP, stepSliceHero } from './sliceHero.js';
 
 export const FADE_SECONDS = 0.35;
@@ -95,6 +97,8 @@ export const HEART_DROP_SECONDS = 8;
  *   pickups: HeartPickup[],
  *   runComplete: boolean,
  *   sign: string | null,
+ *   maidenLine: number | null,
+ *   rescued: boolean,
  *   campfireHold: number,
  *   ghosts: import('./deathGhost.js').DeathGhost[],
  *   dust: import('./dust.js').DustCloud[],
@@ -194,6 +198,8 @@ function carry(world, loaded, phase, fade, deaths) {
     dust: NO_DUST,
     bones: null,
     deathTime: 0,
+    maidenLine: null,
+    rescued: false,
     archivistsKilled: world.archivistsKilled ?? 0,
     inkHitsTaken: world.inkHitsTaken ?? 0,
     nextTier: null,
@@ -256,6 +262,8 @@ export function createWorld(options = {}) {
     dust: NO_DUST,
     bones: null,
     deathTime: 0,
+    maidenLine: null,
+    rescued: false,
     archivistsKilled: options.archivistsKilled ?? 0,
     inkHitsTaken: options.inkHitsTaken ?? 0,
     nextTier: null,
@@ -377,6 +385,58 @@ function overlapsCell(hero, cell) {
  * @param {SliceHero} hero
  * @returns {Cell}
  */
+/**
+ * The maiden's 12x12 box stops the hero. A blocked axis is dropped.
+ * @param {SliceHero} hero
+ * @param {{ x: number, y: number } | null | undefined} move
+ * @param {number} dtSeconds
+ * @param {string[][]} tiles
+ * @returns {SliceHero}
+ */
+function avoidMaiden(hero, move, dtSeconds, tiles) {
+  const box = bodyRect(MAIDEN_COL * TILE, MAIDEN_ROW * TILE);
+  const stepped = stepSliceHero(hero, move ?? null, dtSeconds, tiles);
+  if (!rectsOverlap(bodyRect(stepped.x, stepped.y), box)) return stepped;
+  if (move && move.x !== 0) {
+    const slid = stepSliceHero(hero, { x: move.x, y: 0 }, dtSeconds, tiles);
+    if (!rectsOverlap(bodyRect(slid.x, slid.y), box)) return slid;
+  }
+  if (move && move.y !== 0) {
+    const slid = stepSliceHero(hero, { x: 0, y: move.y }, dtSeconds, tiles);
+    if (!rectsOverlap(bodyRect(slid.x, slid.y), box)) return { ...slid, x: hero.x };
+  }
+  return stepped.facing === hero.facing ? hero : { ...hero, facing: stepped.facing };
+}
+
+/**
+ * B facing the maiden opens line 1. B again shows line 2. B again ends the run.
+ * @param {SliceWorld} world
+ * @param {SliceHero} hero
+ * @param {WorldInput} input
+ * @param {string | null} signed
+ * @returns {{ sign: string | null, maidenLine: number | null, rescued: boolean }}
+ */
+function speakMaiden(world, hero, input, signed) {
+  if (world.roomName !== 'maiden') {
+    return { sign: input.dismiss ? null : signed, maidenLine: null, rescued: false };
+  }
+  const line = world.maidenLine ?? null;
+  if (line != null && (input.dismiss || input.interact)) {
+    if (line === 0) return { sign: MAIDEN_LINES[1], maidenLine: 1, rescued: false };
+    return { sign: null, maidenLine: null, rescued: true };
+  }
+  const cell = facedCell(hero);
+  if (line == null && input.interact === true && !world.sign && cell.col === MAIDEN_COL && cell.row === MAIDEN_ROW) {
+    return { sign: MAIDEN_LINES[0], maidenLine: 0, rescued: false };
+  }
+  return { sign: world.sign, maidenLine: line, rescued: world.rescued === true };
+}
+
+/**
+ * The tile directly ahead of the hero's center.
+ * @param {SliceHero} hero
+ * @returns {Cell}
+ */
 function facedCell(hero) {
   const col = Math.floor((hero.x + TILE / 2) / TILE);
   const row = Math.floor((hero.y + TILE / 2) / TILE);
@@ -402,16 +462,17 @@ function applyRoom(world, hero, monks, boss, archivists) {
     monks.every((monk) => !monk.alive) &&
     archivists.every((archivist) => !archivist.alive) &&
     !(boss && boss.alive);
-  const wasOpen = world.tiles?.[template.door.row]?.[template.door.col] === 'doorOpen';
+  const hasDoor = template.door.col >= 0 && template.door.row >= 0;
+  const wasOpen = hasDoor && world.tiles?.[template.door.row]?.[template.door.col] === 'doorOpen';
   const chestOpen = world.lootTaken && template.chests.length > 0;
   const chestWasOpen = world.tiles?.[template.chests[0]?.row]?.[template.chests[0]?.col] === 'chestOpen';
+  const doorMatches = !hasDoor || doorOpen === wasOpen;
   const tiles =
-    sealed === world.sealed && doorOpen === wasOpen && chestOpen === chestWasOpen
+    sealed === world.sealed && doorMatches && chestOpen === chestWasOpen
       ? world.tiles
       : resolveTiles(template, { sealed, doorOpen, chestOpen });
-  const onDoor = doorOpen && hero.hp > 0 && overlapsCell(hero, template.door);
-  const runComplete = onDoor && world.roomName === 'exit';
-  return { sealed, tiles, entering: onDoor && !runComplete, runComplete, opened: doorOpen && !wasOpen };
+  const onDoor = hasDoor && doorOpen && hero.hp > 0 && overlapsCell(hero, template.door);
+  return { sealed, tiles, entering: onDoor, runComplete: false, opened: hasDoor && doorOpen && !wasOpen };
 }
 
 /**
@@ -471,6 +532,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
   let hero = world.hero;
   let potions = world.potions ?? 0;
   let potionsUsed = world.potionsUsed ?? 0;
+  const talking = world.roomName === 'maiden' && world.maidenLine != null;
   if (input.usePotion && potions > 0 && hero.hp > 0 && hero.hp < MAX_HP) {
     potions -= 1;
     potionsUsed += 1;
@@ -478,7 +540,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
     events.push('potion');
     events.push({ type: 'potion_drink' });
   }
-  if (input.attack && hero.swordWait <= 0 && hero.hp > 0) {
+  if (!talking && input.attack && hero.swordWait <= 0 && hero.hp > 0) {
     hero = {
       ...hero,
       swordLeft: SWORD_ACTIVE,
@@ -489,7 +551,12 @@ function stepPlay(world, input, dtSeconds, tiles) {
     events.push('swing');
     events.push({ type: 'sword_swing' });
   }
-  hero = stepSliceHero(hero, input.move, dtSeconds, tiles);
+  if (!talking) {
+    hero =
+      world.roomName === 'maiden'
+        ? avoidMaiden(hero, input.move, dtSeconds, tiles)
+        : stepSliceHero(hero, input.move, dtSeconds, tiles);
+  }
   let monks = world.monks.map((monk) => stepMonk(monk, hero, dtSeconds, tiles));
   let boss = world.boss;
   let shot = world.shot;
@@ -691,7 +758,10 @@ function stepPlay(world, input, dtSeconds, tiles) {
   const potionsFound = used.potionsFound;
   const lootTaken = used.lootTaken;
   if (potions > potionsBeforeChest) events.push({ type: 'potion_pickup' });
-  const sign = input.dismiss ? null : used.sign;
+  const spoken = speakMaiden(world, hero, input, used.sign);
+  const sign = spoken.sign;
+  const maidenLine = spoken.maidenLine;
+  const rescued = spoken.rescued;
   const campfireHold = used.campfireHold;
   const wrapUp = world.wrapUp || input.wrap === true;
   const room = applyRoom({ ...world, lootTaken }, hero, monks, boss, archivists);
@@ -703,7 +773,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
     heartsPickedUp,
     pickups,
   };
-  if (room?.runComplete) {
+  if (rescued) {
     return {
       world: {
         ...world,
@@ -717,12 +787,14 @@ function stepPlay(world, input, dtSeconds, tiles) {
         inkHitsTaken,
         ghosts,
         dust,
-        sealed: room.sealed,
-        tiles: room.tiles,
+        sealed: room ? room.sealed : world.sealed,
+        tiles: room ? room.tiles : world.tiles,
         lootTaken,
         ...carried,
         pickups: NO_PICKUPS,
         sign: null,
+        maidenLine: null,
+        rescued: true,
         campfireHold,
         wrapUp,
         runComplete: true,
@@ -751,6 +823,8 @@ function stepPlay(world, input, dtSeconds, tiles) {
         ...carried,
         pickups: NO_PICKUPS,
         sign: null,
+        maidenLine: null,
+        rescued: false,
         campfireHold: 0,
         wrapUp,
         phase: 'roomOut',
@@ -784,6 +858,8 @@ function stepPlay(world, input, dtSeconds, tiles) {
     ghosts === (world.ghosts ?? NO_GHOSTS) &&
     dust === (world.dust ?? NO_DUST) &&
     sign === world.sign &&
+    maidenLine === (world.maidenLine ?? null) &&
+    rescued === (world.rescued === true) &&
     campfireHold === world.campfireHold &&
     wrapUp === world.wrapUp
   ) {
@@ -807,6 +883,8 @@ function stepPlay(world, input, dtSeconds, tiles) {
       lootTaken,
       ...carried,
       sign,
+      maidenLine,
+      rescued,
       campfireHold,
       wrapUp,
       damageTaken: damageAfter(world, events),

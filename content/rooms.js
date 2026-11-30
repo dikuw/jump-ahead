@@ -164,7 +164,9 @@ export function validateTemplate(room) {
     }
   }
   if (entries !== 1) errors.push(`expected exactly one S, found ${entries}`);
-  if (doors !== 1) errors.push(`expected exactly one >, found ${doors}`);
+  if (room.name === 'maiden') {
+    if (doors !== 0) errors.push(`expected no door, found ${doors}`);
+  } else if (doors !== 1) errors.push(`expected exactly one >, found ${doors}`);
 
   /** @type {Set<string>} */
   const seen = new Set();
@@ -469,6 +471,22 @@ const EXIT_LINES = [
   '############',
 ];
 
+// Empty. The maiden stands on column 5, row 7. She is not a tile.
+const MAIDEN_LINES = [
+  '############',
+  '#..........#',
+  '#..........#',
+  '#..........#',
+  '#..........#',
+  'S..........#',
+  '#..........#',
+  '#..........#',
+  '#..........#',
+  '#..........#',
+  '#..........#',
+  '############',
+];
+
 /** @type {Record<string, RoomTemplate>} */
 export const ROOMS = {
   start: parseTemplate('start', START_LINES),
@@ -485,6 +503,7 @@ export const ROOMS = {
   campfire: parseTemplate('campfire', CAMPFIRE_LINES),
   boss: parseTemplate('boss', BOSS_LINES),
   exit: parseTemplate('exit', EXIT_LINES),
+  maiden: parseTemplate('maiden', MAIDEN_LINES),
 };
 
 /** Later combat rooms keep every monk more than 5 tiles from the entry. */

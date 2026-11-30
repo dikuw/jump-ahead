@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Image, PixelRatio, Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { AppState, Image, PixelRatio, Platform, Text, View, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 
-import { ART_CREDIT } from '../../../content/art.js';
 import { palette } from '../../../content/palette.js';
 import { soundIdFor } from '../../../content/sounds.js';
 import { BEAR_FLASH_BLINK, bearFrame, bearSpawns } from '../../../game/bear.js';
@@ -47,13 +46,12 @@ const SWORD_TURN = {
  * The walk before the dungeon. Same hearts, potions, pause, and clock.
  * @param {{
  *   budget: number,
- *   onText: () => void,
  *   onQuit: () => void,
  *   onEnter: (handoff: object) => void,
  *   resume?: Record<string, any> | null,
  * }} props
  */
-export function OverworldScreen({ budget, onText, onQuit, onEnter, resume = null }) {
+export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
   const { width } = useWindowDimensions();
   const pixelRatio = PixelRatio.get();
   const scale = playfieldScale(Math.round(width * pixelRatio));
@@ -591,16 +589,6 @@ export function OverworldScreen({ budget, onText, onQuit, onEnter, resume = null
             />
             <HudButton label="Pause" fill onPress={() => setSlicePaused(true)} />
           </View>
-          <Text style={[styles.credit, { color: palette.ui.muted }]}>{ART_CREDIT}</Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={onText}
-            style={({ pressed }) => [
-              styles.button,
-              { backgroundColor: pressed ? palette.ui.buttonPressed : palette.ui.button, minHeight: 44 },
-            ]}>
-            <Text style={[styles.buttonText, { color: palette.ui.text }]}>Text game</Text>
-          </Pressable>
         </View>
         {active.paused && state.phase !== 'dying' && !enteredRef.current ? (
           <View style={overlayStyle}>

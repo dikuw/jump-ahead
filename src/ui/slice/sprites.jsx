@@ -288,6 +288,10 @@ export const SLICE_SPRITES = {
   spider_walk_right_1: { 5: require('../../../assets/slice/5/spider_walk_right_1.png'), 6: require('../../../assets/slice/6/spider_walk_right_1.png') },
   spider_walk_right_2: { 5: require('../../../assets/slice/5/spider_walk_right_2.png'), 6: require('../../../assets/slice/6/spider_walk_right_2.png') },
   spider_walk_right_3: { 5: require('../../../assets/slice/5/spider_walk_right_3.png'), 6: require('../../../assets/slice/6/spider_walk_right_3.png') },
+  maiden_idle_0: { 5: require('../../../assets/slice/5/maiden_idle_0.png'), 6: require('../../../assets/slice/6/maiden_idle_0.png') },
+  maiden_idle_1: { 5: require('../../../assets/slice/5/maiden_idle_1.png'), 6: require('../../../assets/slice/6/maiden_idle_1.png') },
+  maiden_idle_2: { 5: require('../../../assets/slice/5/maiden_idle_2.png'), 6: require('../../../assets/slice/6/maiden_idle_2.png') },
+  maiden_idle_3: { 5: require('../../../assets/slice/5/maiden_idle_3.png'), 6: require('../../../assets/slice/6/maiden_idle_3.png') },
 };
 
 /**
@@ -380,6 +384,16 @@ export function lizardSprite(facing, k, frame = -1) {
  * @param {number} k
  * @param {number} [frame]
  */
+/**
+ * The maiden idle strip, four frames, looping.
+ * @param {number} k
+ * @param {number} [frame]
+ */
+export function maidenSprite(k, frame = 0) {
+  const index = ((frame % 4) + 4) % 4;
+  return spriteSource(`maiden_idle_${index}`, k);
+}
+
 export function spiderSprite(facing, k, frame = -1) {
   const key = facing === 'up' || facing === 'down' || facing === 'left' || facing === 'right' ? facing : 'down';
   if (frame < 0) return spriteSource(`spider_${key}`, k);

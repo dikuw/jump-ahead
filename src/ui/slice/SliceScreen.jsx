@@ -5,7 +5,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
 
-import { ART_CREDIT } from '../../../content/art.js';
 import { DEV_TIME_SCALE } from '../../../content/config.js';
 import { palette } from '../../../content/palette.js';
 import { roomByName } from '../../../content/rooms.js';
@@ -17,6 +16,7 @@ import { COLS, ROWS, TILE, playfieldScale } from '../../../game/constants.js';
 import { normalize } from '../../../game/input.js';
 import { motePlace, moteVisible } from '../../../game/dust.js';
 import { HERO_FLASH_SECONDS } from '../../../game/heroDeath.js';
+import { MAIDEN_COL, MAIDEN_FRAME_SECONDS, MAIDEN_ROW } from '../../../game/maiden.js';
 import { CAMPFIRE_SECONDS, FADE_SECONDS, ROOM_FADE_SECONDS, createWorld, stepWorld } from '../../../game/sliceWorld.js';
 import { MAX_HP } from '../../../game/sliceHero.js';
 import { advance, createClock } from '../../../game/loop.js';
@@ -30,7 +30,7 @@ import { SliceControls } from './Controls.jsx';
 import { DeathGhostView } from './DeathGhost.jsx';
 import { clearSliceResume, writeSliceResume, SLICE_RESUME_VERSION } from './resume.js';
 import { RoomLayer } from './RoomLayer.jsx';
-import { TileImage, archivistSprite, heroSprite, monkSprite, spriteSource, wardenSprite } from './sprites.jsx';
+import { TileImage, archivistSprite, heroSprite, maidenSprite, monkSprite, spriteSource, wardenSprite } from './sprites.jsx';
 
 const KEY_TO_DIR = {
   ArrowUp: 'up',
@@ -62,14 +62,13 @@ const SWORD_TURN = {
  * Analog pad, sword, hearts, and a run the director schedules.
  * @param {{
  *   budget: number,
- *   onText: () => void,
  *   onQuit: () => void,
  *   onFinish: (log: object) => void,
  *   resume?: Record<string, any> | null,
  *   handoff?: Record<string, any> | null,
  * }} props
  */
-export function SliceScreen({ budget, onText, onQuit, onFinish, resume = null, handoff = null }) {
+export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff = null }) {
   const { width } = useWindowDimensions();
   const pixelRatio = PixelRatio.get();
   const scale = playfieldScale(Math.round(width * pixelRatio));
@@ -150,6 +149,9 @@ export function SliceScreen({ budget, onText, onQuit, onFinish, resume = null, h
   const walkRef = useRef(0);
   const walkFrameRef = useRef(0);
   const [walkFrame, setWalkFrame] = useState(0);
+  const maidenTimeRef = useRef(0);
+  const maidenFrameRef = useRef(0);
+  const [maidenFrame, setMaidenFrame] = useState(0);
   const fireRef = useRef(0);
   const fireFrameRef = useRef(0);
   const [fireFrame, setFireFrame] = useState(0);
@@ -272,6 +274,11 @@ export function SliceScreen({ budget, onText, onQuit, onFinish, resume = null, h
         flawless_boss:
           (worldRef.current.bossDeaths ?? 0) === 0 &&
           entriesRef.current.some((entry) => /** @type {{ room?: string }} */ (entry).room === 'boss'),
+        maiden_seconds: (() => {
+          const maidenBeat = [...entriesRef.current].reverse().find((entry) => entry.room === 'maiden');
+          return maidenBeat ? Math.round(maidenBeat.actualMinutes * 60) : 0;
+        })(),
+        rescued: worldRef.current.rescued === true,
         slowFramePct: frames === 0 ? 0 : Math.round((slow / frames) * 1000) / 10,
         feedback: {
           feltComplete: null,
@@ -349,6 +356,9 @@ export function SliceScreen({ budget, onText, onQuit, onFinish, resume = null, h
           worldRef.current = result.world;
           changed = true;
         }
+        if (worldRef.current.roomName === 'maiden' && worldRef.current.phase === 'play') {
+          maidenTimeRef.current += dt;
+        }
         events.push(...result.events);
       });
       if (scheduleNextRoom()) changed = true;
@@ -357,6 +367,11 @@ export function SliceScreen({ budget, onText, onQuit, onFinish, resume = null, h
       if (frame !== walkFrameRef.current) {
         walkFrameRef.current = frame;
         setWalkFrame(frame);
+      }
+      const nextMaiden = Math.floor(maidenTimeRef.current / MAIDEN_FRAME_SECONDS) % 4;
+      if (nextMaiden !== maidenFrameRef.current) {
+        maidenFrameRef.current = nextMaiden;
+        setMaidenFrame(nextMaiden);
       }
       const nextFire = Math.floor(fireRef.current / FIRE_FRAME_SECONDS) % 2;
       if (nextFire !== fireFrameRef.current) {
@@ -748,6 +763,17 @@ export function SliceScreen({ budget, onText, onQuit, onFinish, resume = null, h
               />
             </View>
           ) : null}
+          {world.roomName === 'maiden' ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: snapPoints(MAIDEN_COL * TILE, tilePoints, pixelRatio),
+                top: snapPoints(MAIDEN_ROW * TILE, tilePoints, pixelRatio),
+              }}>
+              <TileImage source={maidenSprite(scale, maidenFrame)} size={tilePoints} />
+            </View>
+          ) : null}
           {world.phase === 'dying' && (world.deathTime ?? 0) < HERO_FLASH_SECONDS ? (
             <View
               pointerEvents="none"
@@ -894,16 +920,6 @@ export function SliceScreen({ budget, onText, onQuit, onFinish, resume = null, h
           />
           <HudButton label="Pause" fill onPress={() => setSlicePaused(true)} />
         </View>
-        <Text style={[styles.credit, { color: palette.ui.muted }]}>{ART_CREDIT}</Text>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onText}
-          style={({ pressed }) => [
-            styles.button,
-            { backgroundColor: pressed ? palette.ui.buttonPressed : palette.ui.button, minHeight: 44 },
-          ]}>
-          <Text style={[styles.buttonText, { color: palette.ui.text }]}>Text game</Text>
-        </Pressable>
       </View>
       {world.sign ? (
         <Pressable

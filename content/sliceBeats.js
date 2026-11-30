@@ -162,8 +162,29 @@ export const SLICE_BEATS = [
   },
 ];
 
+/**
+ * The ending after the exit. It is not in SLICE_BEATS, so the director still
+ * finishes on the warden and then the exit. Wrap it up cannot skip this beat.
+ * @type {SliceBeat}
+ */
+export const MAIDEN_BEAT = {
+  id: 'slice_maiden',
+  type: 'story',
+  phase: ['resolution'],
+  minMinutes: 0.2,
+  typicalMinutes: 0.3,
+  maxMinutes: 0.5,
+  intensity: 1,
+  tags: [],
+  optional: false,
+  repeatable: false,
+  requires: [],
+  grants: [],
+  room: 'maiden',
+};
+
 /** @type {ReadonlyMap<string, SliceBeat>} */
-const BY_ID = new Map(SLICE_BEATS.map((beat) => [beat.id, beat]));
+const BY_ID = new Map([...SLICE_BEATS, MAIDEN_BEAT].map((beat) => [beat.id, beat]));
 
 /**
  * @param {string} id
@@ -182,12 +203,14 @@ export function sliceBeatById(id) {
  * @returns {SliceBeat | null}
  */
 export function nextSliceBeat(runState) {
+  const last = runState.completed[runState.completed.length - 1];
+  if (last?.beatId === 'slice_maiden') return null;
+  if (last?.beatId === 'slice_exit') return MAIDEN_BEAT;
   const seenRooms = new Set();
   for (const entry of runState.completed) {
     const beat = BY_ID.get(entry.beatId);
     if (beat) seenRooms.add(beat.room);
   }
-  const last = runState.completed[runState.completed.length - 1];
   const skipRoom = last ? BY_ID.get(last.beatId)?.room : undefined;
   const preferred = pickSlice(runState, seenRooms, true, skipRoom);
   if (preferred && (preferred.phase.includes('setup') || preferred.phase.includes('rising'))) {
@@ -221,7 +244,7 @@ function pickSlice(runState, seenRooms, unseenCombatOnly, skipRoom) {
   return slice;
 }
 
-for (const beat of SLICE_BEATS) {
+for (const beat of [...SLICE_BEATS, MAIDEN_BEAT]) {
   if (!Object.prototype.hasOwnProperty.call(ROOMS, beat.room)) {
     throw new Error(`${beat.id} names an unknown room ${beat.room}`);
   }

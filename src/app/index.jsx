@@ -96,13 +96,6 @@ export default function App() {
         setSliceChecking(false);
       });
     };
-    const leaveForText = () => {
-      setMode('text');
-      setSliceBudget(null);
-      setResume(null);
-      setHandoff(null);
-      setSliceChecking(true);
-    };
     if (handoff || launch === 'dungeon') {
       return (
         <View style={{ flex: 1, backgroundColor: '#141311' }}>
@@ -110,7 +103,6 @@ export default function App() {
             budget={sliceBudget}
             resume={launch === 'dungeon' ? resume : null}
             handoff={handoff}
-            onText={leaveForText}
             onQuit={quit}
             onFinish={(nextLog) => {
               setSliceLog(nextLog);
@@ -125,7 +117,6 @@ export default function App() {
         <OverworldScreen
           budget={sliceBudget}
           resume={launch === 'overworld' ? resume : null}
-          onText={leaveForText}
           onQuit={quit}
           onEnter={(next) => {
             setResume(null);

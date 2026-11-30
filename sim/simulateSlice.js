@@ -11,12 +11,13 @@
  * 0.15–0.3 minutes. A run is flawless when that count is zero.
  *
  * At 5 minutes the run must finish within ±15% on at least 80% of runs,
- * always end on the boss room then the exit room, and never repeat a
- * beat that is not repeatable. A 10-minute miss is printed and is not a failure.
+ * always end on the boss room, then the exit room, then the maiden room,
+ * and never repeat a beat that is not repeatable. A 10-minute miss is printed
+ * and is not a failure.
  * This file does not change the text-game thresholds.
  */
 
-import { SLICE_BEATS, nextSliceBeat } from '../content/sliceBeats.js';
+import { nextSliceBeat } from '../content/sliceBeats.js';
 import { createRunState, recordBeat } from '../engine/director.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
 
@@ -72,17 +73,15 @@ function play(budget, seed) {
   for (let guard = 0; guard < 10000; guard += 1) {
     const beat = nextSliceBeat(state);
     if (!beat) break;
-    const sliceBeat = SLICE_BEATS.find((item) => item.id === beat.id);
-    if (!sliceBeat) throw new Error(`Director returned ${beat.id}, which is not a slice beat`);
-    const taken = roomMinutes(sliceBeat, rng);
-    played.push(sliceBeat);
+    const taken = roomMinutes(beat, rng);
+    played.push(beat);
     active += taken.minutes;
-    if (sliceBeat.type === 'boss') {
+    if (beat.type === 'boss') {
       foughtBoss = true;
       bossDeaths = taken.bossDeaths;
       flawlessBoss = taken.flawless;
     }
-    state = recordBeat(state, sliceBeat, taken.minutes, 0);
+    state = recordBeat(state, beat, taken.minutes, 0);
   }
   return {
     played,
@@ -154,9 +153,10 @@ function simulate(budget) {
     bossDeathSum += run.boss_deaths;
     if (run.flawless_boss) flawless += 1;
     if (Math.abs(run.active - budget) <= tolerance) within += 1;
-    const penultimate = run.played[run.played.length - 2];
-    const last = run.played[run.played.length - 1];
-    if (penultimate?.room === 'boss' && last?.room === 'exit') endings += 1;
+    const boss = run.played[run.played.length - 3];
+    const exit = run.played[run.played.length - 2];
+    const maiden = run.played[run.played.length - 1];
+    if (boss?.room === 'boss' && exit?.room === 'exit' && maiden?.id === 'slice_maiden') endings += 1;
     illegal += illegalRepeats(run.played);
     const combat = combatRoomStats(run.played);
     distinctSum += combat.distinct;
@@ -197,7 +197,7 @@ function judge(report, required) {
   }
   if (endRate < 1) {
     failures.push(
-      `${tag} ${report.budget} min: boss then exit ${(endRate * 100).toFixed(1)}% (need 100%)`,
+      `${tag} ${report.budget} min: boss then exit then maiden ${(endRate * 100).toFixed(1)}% (need 100%)`,
     );
   }
   if (report.illegal !== 0) {
@@ -222,7 +222,7 @@ function main() {
         `runs ${report.runs}`,
         `mean active ${report.meanActive.toFixed(2)}`,
         `within ±${report.tolerance.toFixed(2)} ${report.within}/${report.runs}`,
-        `boss then exit ${report.endings}/${report.runs}`,
+        `boss then exit then maiden ${report.endings}/${report.runs}`,
         `illegal repeats ${report.illegal}`,
         `flawless ${report.flawless}/${report.runs}`,
         `mean boss deaths ${report.meanBossDeaths.toFixed(2)}`,

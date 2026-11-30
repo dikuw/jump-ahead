@@ -8,13 +8,15 @@ import { ROOMS, START_TILES } from '../content/rooms.js';
 import { SOUND_FILES, heroHurtAllowed, soundIdFor } from '../content/sounds.js';
 import { ART_SCALES, isSolid, nearestArtScale } from '../content/tiles.js';
 import { COLS, ROWS, TILE, playfieldScale } from './constants.js';
-import { knockback } from './combat.js';
+import { bodyRect, knockback, rectsOverlap } from './combat.js';
 import { HITBOX, moveBody, overlapsSolid } from './collision.js';
 import { ARCHIVIST_HP, INK_TILES_PER_SECOND, MONK_AGGRO_TILES, assignEnemyRoles, createMonk } from './enemies.js';
 import { facingFromVector, stickVector } from './input.js';
 import { advance, createClock, STEP_MS } from './loop.js';
 import { MAX_HP, createSliceHero, stepSliceHero, TILES_PER_SECOND } from './sliceHero.js';
 import { DUST_CAP, capDust, makeDust } from './dust.js';
+import { MAIDEN_COL, MAIDEN_LINES, MAIDEN_ROW, finishTitle } from './maiden.js';
+import { parseSliceResume } from './sliceSave.js';
 import { createWorld, stepWorld } from './sliceWorld.js';
 import { SLICE_BEATS, nextSliceBeat, sliceBeatById } from '../content/sliceBeats.js';
 import { createRunState, nextBeat, recordBeat } from '../engine/director.js';
@@ -366,6 +368,13 @@ test('fractional minutes reach the director, and wrap-up reserves the warden the
   assert.equal(exit && sliceBeatById(exit.id)?.room, 'exit');
   state = recordBeat(state, /** @type {NonNullable<typeof exit>} */ (exit), 0.5, 0);
   assert.equal(nextBeat(state, { beats: SLICE_BEATS }), null);
+  const maiden = nextSliceBeat(state);
+  assert.equal(maiden && maiden.room, 'maiden');
+  assert.equal(maiden && maiden.minMinutes, 0.2);
+  assert.equal(maiden && maiden.typicalMinutes, 0.3);
+  assert.equal(maiden && maiden.maxMinutes, 0.5);
+  state = recordBeat(state, /** @type {NonNullable<typeof maiden>} */ (maiden), 0.3, 0);
+  assert.equal(nextSliceBeat(state), null);
 });
 
 test('a slice room is not played twice in a row, and combat rooms are all seen before one repeats', () => {
@@ -753,7 +762,7 @@ test('the warden lunges, throws one shot, and opens the door at 0 hp', () => {
   assert.equal(killed.world.tiles[door.row][door.col], 'doorOpen');
 });
 
-test('the exit door completes the run and wrap-up skips to the boss', () => {
+test('the exit door leads to the maiden room and wrap-up skips to the boss', () => {
   const exit = createWorld({ roomName: 'exit' });
   const door = ROOMS.exit.door;
   assert.equal(exit.tiles[door.row][door.col], 'doorOpen');
@@ -762,10 +771,11 @@ test('the exit door completes the run and wrap-up skips to the boss', () => {
     idle,
     1 / 60,
   );
-  assert.equal(done.world.runComplete, true);
-  assert.equal(done.world.phase, 'play');
-  const held = stepWorld(done.world, { move: { x: 1, y: 0 }, attack: true }, 1 / 60);
-  assert.equal(held.world.hero.x, done.world.hero.x);
+  assert.equal(done.world.runComplete, false);
+  assert.equal(done.world.phase, 'roomOut');
+  const maiden = stepWorld(done.world, { ...idle, nextRoom: 'maiden' }, 0.15);
+  assert.equal(maiden.world.roomName, 'maiden');
+  assert.equal(maiden.world.runComplete, false);
 
   const camp = createWorld({ roomName: 'campfire' });
   const left = stepWorld(
@@ -780,6 +790,100 @@ test('the exit door completes the run and wrap-up skips to the boss', () => {
   assert.equal(left.world.phase, 'roomOut');
   const boss = stepWorld(left.world, { ...idle, nextRoom: 'boss' }, 0.15);
   assert.equal(boss.world.roomName, 'boss');
+});
+
+test('the maiden blocks the hero, and the rescue text ends the run', () => {
+  const room = createWorld({ roomName: 'maiden' });
+  assert.equal(room.tiles.flat().includes('pillar'), false);
+  assert.equal(room.monks.length, 0);
+  assert.equal(room.boss, null);
+  const beside = {
+    ...room.hero,
+    x: (MAIDEN_COL - 1) * TILE,
+    y: MAIDEN_ROW * TILE,
+    facing: 'right',
+  };
+  let blocked = stepWorld({ ...room, hero: beside }, { move: { x: 1, y: 0 }, attack: false }, 1 / 60);
+  for (let step = 0; step < 60; step += 1) {
+    blocked = stepWorld(blocked.world, { move: { x: 1, y: 0 }, attack: false }, 1 / 60);
+  }
+  assert.equal(rectsOverlap(bodyRect(blocked.world.hero.x, blocked.world.hero.y), bodyRect(MAIDEN_COL * TILE, MAIDEN_ROW * TILE)), false);
+  assert.ok(blocked.world.hero.x > beside.x);
+  assert.ok(blocked.world.hero.x < MAIDEN_COL * TILE);
+
+  const away = stepWorld(room, { move: null, attack: false, interact: true }, 1 / 60);
+  assert.equal(away.world.sign, null);
+  assert.equal(away.world.runComplete, false);
+
+  const turned = stepWorld(
+    { ...room, hero: { ...beside, facing: 'down' } },
+    { move: null, attack: false, interact: true },
+    1 / 60,
+  );
+  assert.equal(turned.world.sign, null);
+
+  const opened = stepWorld(
+    { ...room, hero: beside },
+    { move: null, attack: false, interact: true },
+    1 / 60,
+  );
+  assert.equal(opened.world.sign, MAIDEN_LINES[0]);
+  assert.equal(opened.world.maidenLine, 0);
+  assert.equal(opened.world.runComplete, false);
+  const held = stepWorld(opened.world, { move: { x: 1, y: 0 }, attack: true }, 1 / 60);
+  assert.equal(held.world.hero.x, opened.world.hero.x);
+  assert.equal(held.world.hero.swordLeft, 0);
+  const second = stepWorld(opened.world, { move: null, attack: false, interact: true }, 1 / 60);
+  assert.equal(second.world.sign, MAIDEN_LINES[1]);
+  assert.equal(second.world.runComplete, false);
+  assert.equal(finishTitle({ rescued: false }), 'Run finished');
+  const finished = stepWorld(second.world, { move: null, attack: false, dismiss: true }, 1 / 60);
+  assert.equal(finished.world.runComplete, true);
+  assert.equal(finished.world.rescued, true);
+  assert.equal(finished.world.sign, null);
+  assert.equal(finishTitle({ rescued: true }), 'You rescued her!');
+  const after = stepWorld(finished.world, { move: { x: 1, y: 0 }, attack: true }, 1 / 60);
+  assert.equal(after.world.hero.x, finished.world.hero.x);
+
+  const saved = parseSliceResume({
+    version: 2,
+    seed: 1,
+    budget: 10,
+    startedAt: '2026-01-01T00:00:00.000Z',
+    beatId: 'slice_maiden',
+    roomName: 'maiden',
+    tier: 0,
+    hearts: 3,
+    potions: 0,
+    potionsFound: 0,
+    potionsUsed: 0,
+    heartsPickedUp: 0,
+    archivistsKilled: 0,
+    inkHitsTaken: 0,
+    deaths: 0,
+    damageTaken: 0,
+    bossDeaths: 0,
+    lootTaken: false,
+    wrapUp: false,
+    activeMinutes: 1,
+    pausedMinutes: 0,
+    markActive: 1,
+    markPaused: 0,
+    roomIndex: 1,
+    entries: [],
+    bossHp: null,
+    bossHpAtEachDeath: [],
+    director: {
+      budgetMinutes: 10,
+      seed: 1,
+      elapsedMinutes: 1,
+      paceFactor: 1,
+      forceFinale: false,
+      completed: [{ beatId: 'slice_exit', actualMinutes: 0.5, pausedMinutes: 0 }],
+    },
+  });
+  assert.equal(saved && saved.roomName, 'maiden');
+  assert.equal(saved && saved.beatId, 'slice_maiden');
 });
 
 test('archivists replace the farthest markers, and only in tiers 1 and 2', () => {

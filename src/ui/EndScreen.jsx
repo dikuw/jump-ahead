@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 
+import { finishTitle } from '../../game/maiden.js';
 import { formatClock } from './format.js';
 import { saveRun } from './logs.js';
 import { styles } from './styles.js';
@@ -71,7 +72,7 @@ export function EndScreen({ log, onChange, onAgain }) {
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.scrollContent}>
-          <Text style={styles.title}>Run finished</Text>
+          <Text style={styles.title}>{finishTitle(log)}</Text>
           {log.flawless_boss ? <Text style={styles.result}>Flawless boss</Text> : null}
           {log.invalid ? (
             <Text style={styles.warn}>

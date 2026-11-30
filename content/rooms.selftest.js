@@ -62,6 +62,7 @@ const expect = {
   campfire: { monks: 0, fires: 1, signs: 1 },
   boss: { monks: 0, bosses: 1, signs: 1 },
   exit: { monks: 0, signs: 1 },
+  maiden: { monks: 0 },
 };
 
 /** @type {Set<string>} */
@@ -85,7 +86,8 @@ for (const room of Object.values(ROOMS)) {
     room.bosses.length === (want.bosses ?? 0) &&
     room.signs.every((sign) => sign.text.length > 0);
   for (const sign of room.signs) usedTexts.add(sign.text);
-  const wallsOk = room.spawn.col === 0 && room.door.col === COLS - 1 && room.lines.length === ROWS;
+  const doorOk = room.name === 'maiden' ? room.door.col < 0 : room.door.col === COLS - 1;
+  const wallsOk = room.spawn.col === 0 && doorOk && room.lines.length === ROWS;
   check(
     room.name,
     report.errors.length === 0 && countsOk && wallsOk && close.length === 0,
