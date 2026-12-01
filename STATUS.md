@@ -61,7 +61,7 @@ A killed monk, archivist, or Warden leaves the fight on the same step as before.
 
 ## Overworld
 
-Begin starts on the overworld. Each screen is 12×12 and shown whole. The grid is in `OVERWORLD_GRIDS`: 5 minutes is 3×2, 10 is 4×3, 15 is 5×3, 20 is 5×4, 25 is 6×4, and 30 is 6×5. The hero starts on the bottom row of screens, in the middle column, or the left of the two middle columns when the width is even. That screen is grassland. The spawn tile is column 5, row 10, the left of the two center columns on the last interior row. A 3×3 of blocking tiles around it is cleared, including the three border trees directly south. Those trees are not a gap, so the hero cannot walk off the bottom of the map.
+Begin starts on the overworld. Each screen is 12×12 and shown whole. The grid is in `OVERWORLD_GRIDS`: 5 minutes is 3×3, 10 is 4×3, 15 is 5×3, 20 is 5×4, 25 is 6×4, and 30 is 6×5. The hero starts on the bottom row of screens, in the middle column, or the left of the two middle columns when the width is even. That screen is grassland. The spawn tile is column 5, row 10, the left of the two center columns on the last interior row. A 3×3 of blocking tiles around it is cleared, including the three border trees directly south. Those trees are not a gap, so the hero cannot walk off the bottom of the map.
 
 Where a neighbor exists, both screens share a two-tile gap whose start is column or row 4, 5, 6, or 7, from the seed. Outside edges have no gap. The gap tiles are that screen's main floor. Grass, sand, mountain ground, path, and the entrance are walkable. Trees, bushes, rocks, cacti, pines, boulders, cliffs, and water stop the hero the way a wall does. The sword does not change them. The B button is on the pad and does nothing out here.
 
@@ -160,3 +160,17 @@ Grass rolls a bear at 25%, a lizard at 10%, and no spiders. Desert rolls a lizar
 The overworld beat is still 25% of the budget. `engine/director.js` is unchanged. `paceFactor` is actual time divided by that estimate. A crossing that finishes under the estimate lowers it, which makes later beat estimates shorter and can fit more dungeon. A walk longer than the estimate raises it, clamped at 2, and the fit check then shortens the dungeon. Resume saves are version 3. Older saves are dropped. The grid size is already in the save. Biomes come from the seed.
 
 `npm run simulate:overworld` passed for seeds 1–1000 at every budget. At four tiles a second, a straight walk and a bottom-up sweep are: 10 minutes, seeds 1–3, straight 13.0 s, 10.5 s, 10.8 s and sweep 64.5 s, 45.5 s, 60.3 s; 20 minutes, seeds 1–3, straight 16.0 s, 16.8 s, 12.8 s and sweep 117.0 s, 115.8 s, 101.3 s. Those sweeps are still under the 2.5 minute and 5 minute estimates. `npm run simulate:slice` is still the maiden failure above. `npm run simulate` passed. This was not played on a phone. On a device, start a 10-minute run and a 20-minute run. Leave the grass, check that desert and mountains use their own floor and border, that the enemies match the biome, and that the cave is in the mountains and takes a search.
+
+## Five-minute grid
+
+The 5-minute grid is 3×3. The other budgets are unchanged. On all 1000 seeds the start screen and the screens above, left, and right of it are grass, the mountain region has at least one screen, and the cave screen is at least 70% of the way to the farthest screen. None of those seeds needed the farthest-mountain fallback. A saved 5-minute run from the old 3×2 grid is dropped on load, because the saved width and height no longer match. The save version is still 3.
+
+The 5-minute slice window is unchanged by the grid. `simulate:slice` never walks the overworld, so the 3×2 figures and the 3×3 figures are the same. The gate is `|active - 5| <= 0.75` on at least 800 of 1000 runs. 0.75 is 15% of the 5-minute budget. Active is the sum of sampled dungeon minutes: each beat's typical time times a lognormal, plus a combat extra and boss-death retries. It does not include the overworld.
+
+Nearest-rank percentiles of the 1000 finishing times: 10th 4.56, median 5.19, 90th 5.95. Mean 5.23. 798 runs are inside the window, 161 finish above 5.75, and 41 finish below 4.25.
+
+Estimates in minutes, min / typical / max. The overworld is 0.625 / 1.25 / 2.5, which is 25% of the budget, and it is the same on both grids. The start room is 0.15 / 0.25 / 0.4. Each combat room is 0.35 / 0.5 / 0.8. The chest is 0.2 / 0.3 / 0.5. The campfire is 0.2 / 0.3 / 0.5. The warden is 1.0 / 1.5 / 2.2. The exit is 0.3 / 0.5 / 0.7. The maiden is 0.2 / 0.3 / 0.5.
+
+On the 161 long runs the warden averages 2.29 minutes, against its 1.5 estimate, and it is the largest share of those runs. The exit, maiden, campfire, and start stay on their estimates. The median long run is 0.26 minutes past 5.75. The maiden's 0.30 is in every run and is why the mean moved from 4.93 to 5.23. Dropping her sampled time returns 831 of 1000 inside the window.
+
+Two estimate changes would move the 798. Neither is applied. Lowering the maiden typical from 0.3 to 0.2, with the band moved to 0.15 / 0.2 / 0.35, puts 815 of 1000 inside. Lowering the warden typical from 1.5 to 1.35, leaving its 1.0 and 2.2 ends in place, puts 838 of 1000 inside. A smaller overworld share at 5 minutes would leave the 798 where it is, because that beat is not in the measured total.

@@ -29,7 +29,7 @@ export const SLICE_BUDGETS = [5, 10];
  * @type {Record<number, { width: number, height: number }>}
  */
 export const OVERWORLD_GRIDS = {
-  5: { width: 3, height: 2 },
+  5: { width: 3, height: 3 },
   10: { width: 4, height: 3 },
   15: { width: 5, height: 3 },
   20: { width: 5, height: 4 },
