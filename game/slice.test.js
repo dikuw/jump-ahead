@@ -853,7 +853,7 @@ test('the maiden blocks the hero, and the rescue text ends the run', () => {
   assert.equal(after.world.hero.x, finished.world.hero.x);
 
   const saved = parseSliceResume({
-    version: 2,
+    version: 3,
     seed: 1,
     budget: 10,
     startedAt: '2026-01-01T00:00:00.000Z',

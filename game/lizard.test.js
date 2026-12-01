@@ -8,6 +8,7 @@ import { dustColors } from '../content/deathColors.js';
 import { isSolid } from '../content/tiles.js';
 import { soundIdFor } from '../content/sounds.js';
 import { bearScreenKey, bearSpawns } from './bear.js';
+import { BIOME_SPAWN } from './biomes.js';
 import { OVERWORLD_GRIDS, TILE } from './constants.js';
 import { frameAtDeath } from './deathGhost.js';
 import { makeDust } from './dust.js';
@@ -25,7 +26,6 @@ import {
   LIZARD_HP,
   LIZARD_LEASH_TILES,
   LIZARD_RECOVER_SECONDS,
-  LIZARD_SCREEN_CHANCE,
   LIZARD_TONGUE_GROW_SECONDS,
   LIZARD_TONGUE_HOLD_SECONDS,
   LIZARD_TONGUE_RANGE_TILES,
@@ -66,7 +66,9 @@ test('lizard HP, creep speed, and tongue timing are the tuned constants', () => 
   assert.equal(LIZARD_AGGRO_TILES, 6);
   assert.equal(LIZARD_LEASH_TILES, 8);
   assert.equal(LIZARD_TONGUE_RANGE_TILES, 4);
-  assert.equal(LIZARD_SCREEN_CHANCE, 0.2);
+  assert.equal(BIOME_SPAWN.grass.lizard, 0.1);
+  assert.equal(BIOME_SPAWN.desert.lizard, 0.3);
+  assert.equal(BIOME_SPAWN.mountain.lizard, 0);
   assert.equal(LIZARD_CLEAR_TILES, 4);
   assert.equal(LIZARD_FRAME_SECONDS, 1 / 6);
   assert.equal(HEART_DROP_CHANCE, 0.15);
@@ -98,6 +100,7 @@ test('lizard spawns are deterministic, leave bear tiles alone, and stay clear of
         if (bear) assert.ok(bear.col !== tile.col || bear.row !== tile.row);
         const [col, row] = key.split(',').map(Number);
         const screen = world.screens[row][col];
+        assert.ok(BIOME_SPAWN[screen.biome].lizard > 0, `${screen.biome} placed a lizard`);
         assert.equal(isSolid(screen.tiles[tile.row][tile.col]), false);
         for (const gap of gapCells(screen.gaps)) {
           assert.ok(Math.hypot(tile.col - gap.col, tile.row - gap.row) >= LIZARD_CLEAR_TILES);
@@ -108,20 +111,27 @@ test('lizard spawns are deterministic, leave bear tiles alone, and stay clear of
       }
     }
   }
-  let placed = 0;
-  let open = 0;
+  const tally = { grass: [0, 0], desert: [0, 0] };
   for (let seed = 1; seed <= 200; seed += 1) {
     const world = generateOverworld(seed, 10);
     const spawns = lizardSpawns(world, seed);
     for (const [key, tile] of Object.entries(spawns)) {
       const [col, row] = key.split(',').map(Number);
       if (col === world.start.col && row === world.start.row) continue;
-      open += 1;
-      if (tile) placed += 1;
+      const biome = world.screens[row][col].biome;
+      if (BIOME_SPAWN[biome].lizard === 0) {
+        assert.equal(tile, null);
+        continue;
+      }
+      const bucket = tally[biome];
+      bucket[1] += 1;
+      if (tile) bucket[0] += 1;
     }
   }
-  const rate = placed / open;
-  assert.ok(rate > 0.12 && rate < 0.28, `lizard rate ${rate}`);
+  for (const biome of ['grass', 'desert']) {
+    const rate = tally[biome][0] / tally[biome][1];
+    assert.ok(Math.abs(rate - BIOME_SPAWN[biome].lizard) < 0.12, `${biome} lizard rate ${rate}`);
+  }
 });
 
 test('a lizard ignores the hero past 6 tiles and creeps at 1.2', () => {

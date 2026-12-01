@@ -30,6 +30,7 @@ import {
   bearSwipeRect,
   stepBear,
 } from './bear.js';
+import { BIOME_SPAWN } from './biomes.js';
 import { bodyRect } from './combat.js';
 import { OVERWORLD_GRIDS, TILE } from './constants.js';
 import { frameAtDeath } from './deathGhost.js';
@@ -71,6 +72,7 @@ test('bear spawns are deterministic, skip the start, and stay clear of gaps and 
         if (!tile) continue;
         const [col, row] = key.split(',').map(Number);
         const screen = world.screens[row][col];
+        assert.ok(BIOME_SPAWN[screen.biome].bear > 0, `${screen.biome} placed a bear`);
         assert.equal(isSolid(screen.tiles[tile.row][tile.col]), false);
         for (const gap of gapCells(screen.gaps)) {
           assert.ok(Math.hypot(tile.col - gap.col, tile.row - gap.row) >= BEAR_CLEAR_TILES);
@@ -81,20 +83,27 @@ test('bear spawns are deterministic, skip the start, and stay clear of gaps and 
       }
     }
   }
-  let placed = 0;
-  let open = 0;
+  const tally = { grass: [0, 0], mountain: [0, 0] };
   for (let seed = 1; seed <= 200; seed += 1) {
     const world = generateOverworld(seed, 10);
     const spawns = bearSpawns(world, seed);
     for (const [key, tile] of Object.entries(spawns)) {
       const [col, row] = key.split(',').map(Number);
       if (col === world.start.col && row === world.start.row) continue;
-      open += 1;
-      if (tile) placed += 1;
+      const biome = world.screens[row][col].biome;
+      if (BIOME_SPAWN[biome].bear === 0) {
+        assert.equal(tile, null);
+        continue;
+      }
+      const bucket = tally[biome];
+      bucket[1] += 1;
+      if (tile) bucket[0] += 1;
     }
   }
-  const rate = placed / open;
-  assert.ok(rate > 0.18 && rate < 0.32, `bear rate ${rate}`);
+  for (const biome of ['grass', 'mountain']) {
+    const rate = tally[biome][0] / tally[biome][1];
+    assert.ok(Math.abs(rate - BIOME_SPAWN[biome].bear) < 0.12, `${biome} bear rate ${rate}`);
+  }
 });
 
 test('seeds 1 to 50 have a bear on every grid besides the start screen', () => {

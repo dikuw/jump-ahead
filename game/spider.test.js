@@ -10,6 +10,7 @@ import { bearScreenKey, bearSpawns } from './bear.js';
 import { OVERWORLD_GRIDS, TILE } from './constants.js';
 import { frameAtDeath } from './deathGhost.js';
 import { makeDust } from './dust.js';
+import { BIOME_SPAWN } from './biomes.js';
 import { lizardSpawns } from './lizard.js';
 import { beginOverworld, generateOverworld, stepOverworld } from './overworld.js';
 import { HEART_DROP_CHANCE } from './sliceWorld.js';
@@ -27,7 +28,6 @@ import {
   SPIDER_LEAP_TILES,
   SPIDER_LIFT_PX,
   SPIDER_RECOVER_SECONDS,
-  SPIDER_SCREEN_CHANCE,
   spiderBodyRect,
   spiderCrouchPx,
   spiderForEntry,
@@ -49,7 +49,9 @@ test('spider HP, leap, crouch, recovery, and heart chance match the constants', 
   assert.equal(SPIDER_RECOVER_SECONDS, 1);
   assert.equal(SPIDER_AGGRO_TILES, 5);
   assert.equal(SPIDER_LIFT_PX, 6);
-  assert.equal(SPIDER_SCREEN_CHANCE, 0.15);
+  assert.equal(BIOME_SPAWN.mountain.spider, 0.25);
+  assert.equal(BIOME_SPAWN.desert.spider, 0.1);
+  assert.equal(BIOME_SPAWN.grass.spider, 0);
   assert.equal(SPIDER_CLEAR_TILES, 4);
   assert.equal(SPIDER_FRAME_SECONDS, 1 / 6);
   assert.equal(SPIDER_HEART_DROP_CHANCE, 0.2);
@@ -97,6 +99,7 @@ test('spider spawns are deterministic and leave bear and lizard tiles alone', ()
         if (lizard) assert.ok(lizard.col !== tile.col || lizard.row !== tile.row);
         const [col, row] = key.split(',').map(Number);
         const screen = world.screens[row][col];
+        assert.ok(BIOME_SPAWN[screen.biome].spider > 0, `${screen.biome} placed a spider`);
         assert.equal(isSolid(screen.tiles[tile.row][tile.col]), false);
         for (const gap of gapCells(screen.gaps)) {
           assert.ok(Math.hypot(tile.col - gap.col, tile.row - gap.row) >= SPIDER_CLEAR_TILES);
@@ -107,20 +110,27 @@ test('spider spawns are deterministic and leave bear and lizard tiles alone', ()
       }
     }
   }
-  let placed = 0;
-  let open = 0;
+  const tally = { desert: [0, 0], mountain: [0, 0] };
   for (let seed = 1; seed <= 200; seed += 1) {
     const world = generateOverworld(seed, 10);
     const spawns = spiderSpawns(world, seed);
     for (const [key, tile] of Object.entries(spawns)) {
       const [col, row] = key.split(',').map(Number);
       if (col === world.start.col && row === world.start.row) continue;
-      open += 1;
-      if (tile) placed += 1;
+      const biome = world.screens[row][col].biome;
+      if (BIOME_SPAWN[biome].spider === 0) {
+        assert.equal(tile, null);
+        continue;
+      }
+      const bucket = tally[biome];
+      bucket[1] += 1;
+      if (tile) bucket[0] += 1;
     }
   }
-  const rate = placed / open;
-  assert.ok(rate > 0.08 && rate < 0.22, `spider rate ${rate}`);
+  for (const biome of ['desert', 'mountain']) {
+    const rate = tally[biome][0] / tally[biome][1];
+    assert.ok(Math.abs(rate - BIOME_SPAWN[biome].spider) < 0.12, `${biome} spider rate ${rate}`);
+  }
 });
 
 test('a spider ignores the hero past 5 tiles, then leaps 3 tiles or to the aimed spot', () => {

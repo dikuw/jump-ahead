@@ -8,6 +8,7 @@
 
 import { isSolid } from '../content/tiles.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
+import { biomeSpawnChance } from './biomes.js';
 import { TILE, moveBody } from './collision.js';
 import { COLS, ROWS } from './constants.js';
 import { facingFromVector } from './input.js';
@@ -41,8 +42,7 @@ export const LIZARD_TONGUE_TILES = 4;
 export const LIZARD_TONGUE_THICKNESS = 3;
 /** Standing still after the tongue, then creep or idle by distance. */
 export const LIZARD_RECOVER_SECONDS = 1;
-/** About a fifth of the screens that are not the start. */
-export const LIZARD_SCREEN_CHANCE = 0.2;
+/** Grass rolls a lizard on a tenth of its screens. Desert is higher. Mountain is none. */
 /** Euclidean tiles from a gap tile, the entrance tile, and a close entry. */
 export const LIZARD_CLEAR_TILES = 4;
 /** Walk strip. Six frames a second, four frames, and only while moving. */
@@ -67,6 +67,7 @@ export const LIZARD_FRAME_SECONDS = 1 / 6;
  * @typedef {{
  *   col: number,
  *   row: number,
+ *   biome?: 'grass' | 'desert' | 'mountain',
  *   tiles: string[][],
  *   gaps: { north: number | null, south: number | null, west: number | null, east: number | null },
  *   entrance: { col: number, row: number } | null,
@@ -215,8 +216,10 @@ export function stepLizard(lizard, hero, dtSeconds, tiles) {
  * @returns {SpawnTile}
  */
 function authoredSpawn(seed, screen, bearTile) {
+  const chance = biomeSpawnChance(screen.biome, 'lizard');
+  if (!(chance > 0)) return null;
   const rng = mulberry32(mixSeed(seed, `lizard:${screen.col},${screen.row}`));
-  if (rng() >= LIZARD_SCREEN_CHANCE) return null;
+  if (rng() >= chance) return null;
   const legal = legalTiles(screen, bearTile);
   if (legal.length === 0) return null;
   return legal[Math.floor(rng() * legal.length)] ?? null;

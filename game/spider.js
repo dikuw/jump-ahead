@@ -8,6 +8,7 @@
 
 import { isSolid } from '../content/tiles.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
+import { biomeSpawnChance } from './biomes.js';
 import { TILE, overlapsSolid } from './collision.js';
 import { bearScreenKey, bearSpawns } from './bear.js';
 import { COLS, ROWS } from './constants.js';
@@ -32,8 +33,7 @@ export const SPIDER_LEAP_SECONDS = 0.4;
 export const SPIDER_LIFT_PX = 6;
 /** Standing still after the leap. */
 export const SPIDER_RECOVER_SECONDS = 1;
-/** About 15% of the screens that are not the start. */
-export const SPIDER_SCREEN_CHANCE = 0.15;
+/** Mountains roll a spider on a quarter of their screens. Desert is lower. Grass is none. */
 /** Euclidean tiles from a gap tile, the entrance tile, and a close entry. */
 export const SPIDER_CLEAR_TILES = 4;
 /** Walk strip. Six frames a second, and only while the leap is moving. */
@@ -66,6 +66,7 @@ export const SPIDER_HEART_DROP_CHANCE = 0.2;
  * @typedef {{
  *   col: number,
  *   row: number,
+ *   biome?: 'grass' | 'desert' | 'mountain',
  *   tiles: string[][],
  *   gaps: { north: number | null, south: number | null, west: number | null, east: number | null },
  *   entrance: { col: number, row: number } | null,
@@ -249,8 +250,10 @@ function crouch(spider, hero) {
  * @returns {Tile | null}
  */
 function authoredSpawn(seed, screen, taken) {
+  const chance = biomeSpawnChance(screen.biome, 'spider');
+  if (!(chance > 0)) return null;
   const rng = mulberry32(mixSeed(seed, `spider:${screen.col},${screen.row}`));
-  if (rng() >= SPIDER_SCREEN_CHANCE) return null;
+  if (rng() >= chance) return null;
   if (taken.length >= 2) return null;
   const legal = legalTiles(screen, taken);
   if (legal.length === 0) return null;

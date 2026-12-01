@@ -1,8 +1,7 @@
 // @ts-check
 
 /**
- * Saved slice run. Version 2 drops saves from before Quit cleared them
- * and from before the overworld carried bears.
+ * Saved slice run. Version 3 drops saves from the smaller single-biome grid.
  * Plain ESM: do not import React, React Native, or Expo.
  */
 
@@ -13,7 +12,7 @@ import { MAX_HP } from './sliceHero.js';
 import { POTION_CAP } from './sliceWorld.js';
 
 /** Bump this when the saved shape changes. Older saves are discarded. */
-export const SLICE_RESUME_VERSION = 2;
+export const SLICE_RESUME_VERSION = 3;
 
 export const BUDGET_STEPS = [5, 10, 15, 20, 25, 30];
 

@@ -196,7 +196,12 @@ export function isSolid(id) {
     id === 'ow_tree' ||
     id === 'ow_bush' ||
     id === 'ow_rock' ||
-    id === 'ow_water'
+    id === 'ow_water' ||
+    id === 'des_cactus' ||
+    id === 'des_rock' ||
+    id === 'mtn_pine' ||
+    id === 'mtn_boulder' ||
+    id === 'mtn_cliff'
   );
 }
 

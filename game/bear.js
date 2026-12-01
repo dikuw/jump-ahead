@@ -8,6 +8,7 @@
 
 import { isSolid } from '../content/tiles.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
+import { biomeSpawnChance } from './biomes.js';
 import { bodyRect } from './combat.js';
 import { TILE, moveBody } from './collision.js';
 import { COLS, ROWS } from './constants.js';
@@ -34,8 +35,7 @@ export const BEAR_SWIPE_FRAME_SECONDS = 0.1;
 export const BEAR_SWIPE_SIZE = 24;
 /** Standing still after the swipe, then back to chase. */
 export const BEAR_RECOVER_SECONDS = 1;
-/** About a quarter of the screens that are not the start. */
-export const BEAR_SCREEN_CHANCE = 0.25;
+/** Grass still rolls a bear on a quarter of its screens. Other biomes use BIOME_SPAWN. */
 /** Euclidean tiles from a gap tile, the entrance tile, and a close entry. */
 export const BEAR_CLEAR_TILES = 4;
 /** Walk strip. Three frames a second, four frames. */
@@ -60,6 +60,7 @@ export const BEAR_FRAME_SECONDS = 1 / 3;
  * @typedef {{
  *   col: number,
  *   row: number,
+ *   biome?: 'grass' | 'desert' | 'mountain',
  *   tiles: string[][],
  *   gaps: BearGaps,
  *   entrance: { col: number, row: number } | null,
@@ -127,8 +128,8 @@ export function bearSpawns(world, seed) {
 }
 
 /**
- * A 25% roll can miss every screen. One legal tile is then placed so the
- * walk is not empty. The 4-tile clearance is unchanged.
+ * A roll can miss every screen that allows a bear. One legal tile is then
+ * placed on grass or mountain, never where the bear chance is 0.
  * @param {BearWorld} world
  * @param {number} seed
  * @param {Record<string, { col: number, row: number } | null>} out
@@ -145,6 +146,7 @@ function ensureOneBear(world, seed, out) {
     for (let col = 0; col < line.length; col += 1) {
       const screen = line[col];
       if (!screen || (col === world.start.col && row === world.start.row)) continue;
+      if (!(biomeSpawnChance(screen.biome, 'bear') > 0)) continue;
       const legal = legalTiles(screen);
       if (legal.length > 0) choices.push({ col, row, legal });
     }
@@ -243,8 +245,10 @@ export function stepBear(bear, hero, dtSeconds, tiles) {
  * @returns {{ col: number, row: number } | null}
  */
 function authoredSpawn(seed, screen) {
+  const chance = biomeSpawnChance(screen.biome, 'bear');
+  if (!(chance > 0)) return null;
   const rng = mulberry32(mixSeed(seed, `bear:${screen.col},${screen.row}`));
-  if (rng() >= BEAR_SCREEN_CHANCE) return null;
+  if (rng() >= chance) return null;
   const legal = legalTiles(screen);
   if (legal.length === 0) return null;
   return legal[Math.floor(rng() * legal.length)] ?? null;

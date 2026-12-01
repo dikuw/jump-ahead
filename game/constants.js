@@ -25,16 +25,16 @@ export const SLICE_BUDGETS = [5, 10];
 
 /**
  * Overworld screens across and down for each budget in minutes.
- * Tune these. 15 and 20 share a grid. 25 and 30 share a grid.
+ * Tune these. Five minutes is grass and mountain. Longer budgets add desert.
  * @type {Record<number, { width: number, height: number }>}
  */
 export const OVERWORLD_GRIDS = {
   5: { width: 3, height: 2 },
-  10: { width: 3, height: 3 },
-  15: { width: 4, height: 3 },
-  20: { width: 4, height: 3 },
-  25: { width: 4, height: 4 },
-  30: { width: 4, height: 4 },
+  10: { width: 4, height: 3 },
+  15: { width: 5, height: 3 },
+  20: { width: 5, height: 4 },
+  25: { width: 6, height: 4 },
+  30: { width: 6, height: 5 },
 };
 
 /**

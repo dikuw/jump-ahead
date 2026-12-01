@@ -210,6 +210,7 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
           forceFinale: wrapUsedRef.current,
           overworldSeconds: Math.round(actual * 60),
           overworldScreensVisited: visitedRef.current.size,
+          overworldBiomesVisited: visitedBiomes(map, visitedRef.current),
           entry: {
             id: handed.beat.id,
             type: handed.beat.type,
@@ -428,7 +429,10 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
               const swipeFrame = bearSwipeFrame(bear);
               const swipe = bearSwipeRect(bear);
               return (
-                <View key={bear.id} pointerEvents="none">
+                <View
+                  key={bear.id}
+                  pointerEvents="none"
+                  style={{ position: 'absolute', left: 0, top: 0, width: fieldWidth, height: fieldHeight }}>
                   <View
                     pointerEvents="none"
                     style={{
@@ -632,7 +636,23 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
 }
 
 /**
- * One console line per screen, so a 10-minute run shows where the bears are.
+ * Biome names in the order the hero reached those screens.
+ * @param {import('../../../game/overworld.js').Overworld} world
+ * @param {Set<string>} keys
+ */
+function visitedBiomes(world, keys) {
+  /** @type {string[]} */
+  const names = [];
+  for (const key of keys) {
+    const [col, row] = key.split(',').map(Number);
+    const biome = world.screens[row]?.[col]?.biome;
+    if (biome && !names.includes(biome)) names.push(biome);
+  }
+  return names;
+}
+
+/**
+ * One console line per screen, so a run shows the biome and the enemies.
  * @param {number} seed
  * @param {import('../../../game/overworld.js').Overworld} world
  */
@@ -647,10 +667,11 @@ function logOverworldBears(seed, world) {
       const tile = spawns[`${col},${row}`];
       const lizard = lizards[`${col},${row}`];
       const spider = spiders[`${col},${row}`];
+      const screen = line[col];
       const bearText = tile ? `bears 1 at ${tile.col},${tile.row}` : 'bears 0';
       const lizardText = lizard ? `lizards 1 at ${lizard.col},${lizard.row}` : 'lizards 0';
       const spiderText = spider ? `spiders 1 at ${spider.col},${spider.row}` : 'spiders 0';
-      lines.push(`screen ${col},${row} ${bearText} ${lizardText} ${spiderText}`);
+      lines.push(`screen ${col},${row} ${screen?.biome ?? ''} ${bearText} ${lizardText} ${spiderText}`);
     }
   }
   console.log(lines.join('\n'));

@@ -31,7 +31,8 @@ test('quit clears the save and a later write does not put it back', async () => 
 });
 
 test('an old version or a corrupt save is discarded', async () => {
-  assert.equal(SLICE_RESUME_VERSION, 2);
+  assert.equal(SLICE_RESUME_VERSION, 3);
+  assert.equal(parseSliceResume({ ...overworldSave(), version: 2 }), null);
   assert.equal(parseSliceResume({ ...overworldSave(), version: 1 }), null);
   assert.equal(parseSliceResume(null), null);
   assert.equal(parseSliceResume({ version: 2 }), null);
@@ -63,12 +64,12 @@ test('an old version or a corrupt save is discarded', async () => {
 
 function overworldSave() {
   return {
-    version: 2,
+    version: 3,
     mode: 'overworld',
     budget: 10,
     seed: 1,
     startedAt: '2026-11-29T00:00:00.000Z',
-    gridWidth: 3,
+    gridWidth: 4,
     gridHeight: 3,
     screenCol: 1,
     screenRow: 2,

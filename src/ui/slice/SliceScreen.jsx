@@ -138,6 +138,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   const overworldLogRef = useRef({
     seconds: handoff ? /** @type {number} */ (handoff.overworldSeconds) : 0,
     screens: handoff ? /** @type {number} */ (handoff.overworldScreensVisited) : 0,
+    biomes: handoff && Array.isArray(handoff.overworldBiomesVisited) ? handoff.overworldBiomesVisited.slice() : [],
   });
   const doneRef = useRef(false);
   const loopRef = useRef(/** @type {import('../../../game/loop.js').Clock | null} */ (null));
@@ -272,6 +273,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
         boss_hp_at_each_death: (worldRef.current.bossHpAtEachDeath ?? []).slice(),
         overworld_seconds: overworldLogRef.current.seconds,
         overworld_screens_visited: overworldLogRef.current.screens,
+        overworld_biomes_visited: overworldLogRef.current.biomes.slice(),
         flawless_boss:
           (worldRef.current.bossDeaths ?? 0) === 0 &&
           entriesRef.current.some((entry) => /** @type {{ room?: string }} */ (entry).room === 'boss'),

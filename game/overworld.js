@@ -26,6 +26,7 @@ import {
   rectsOverlap,
   swordRect,
 } from './combat.js';
+import { assignBiomes, BIOME_LOOK, ENTRANCE_DISTANCE_SHARE, FLOOR_MAIN } from './biomes.js';
 import { COLS, OVERWORLD_GRIDS, ROWS, TILE } from './constants.js';
 import { HITBOX } from './collision.js';
 import { capDust, dustFromDeaths, stepDust } from './dust.js';
@@ -40,17 +41,11 @@ const INSET = (TILE - HITBOX) / 2;
 /** Share of the budget the overworld beat estimates. */
 export const OVERWORLD_SHARE = 0.25;
 
-/** Mostly grass_a. The rest is split between grass_b and grass_c. */
-const GRASS_A = 0.74;
-
-/** A pond on about half the screens. */
-const POND_CHANCE = 0.5;
-
-/** Some screens get one or two short path strips. */
+/** Some grass screens get one or two short path strips. */
 const PATH_CHANCE = 0.5;
 
-/** Interior blockers, pond included, stay at or under this share. */
-const BLOCK_SHARE = 0.12;
+/** A scatter tile grows a neighbor this often. Desert and grass both use it. */
+const PAIR_CHANCE = 0.45;
 
 const RETRIES = 20;
 
@@ -62,14 +57,14 @@ const GAP_SPAN = 4;
 export const SPAWN_COL = 5;
 export const SPAWN_ROW = 10;
 
-const BLOCKERS = ['ow_tree', 'ow_bush', 'ow_rock'];
-
 /**
  * @typedef {'up' | 'down' | 'left' | 'right'} Facing
+ * @typedef {'grass' | 'desert' | 'mountain'} Biome
  * @typedef {{ north: number | null, south: number | null, west: number | null, east: number | null }} Gaps
  * @typedef {{
  *   col: number,
  *   row: number,
+ *   biome: Biome,
  *   tiles: string[][],
  *   gaps: Gaps,
  *   entrance: { col: number, row: number } | null,
@@ -144,21 +139,24 @@ export function generateOverworld(seed, budgetMinutes) {
   const grid = OVERWORLD_GRIDS[budgetMinutes];
   if (!grid) throw new Error(`No overworld grid for ${budgetMinutes} minutes`);
   const start = startScreen(grid.width, grid.height);
-  const entranceAt = pickEntranceScreen(seed, grid.width, grid.height, start);
+  const biomes = assignBiomes(seed, grid.width, grid.height, start, budgetMinutes);
+  const entranceAt = pickEntranceScreen(seed, grid.width, grid.height, start, biomes);
   /** @type {OverworldScreen[][]} */
   const screens = [];
   for (let row = 0; row < grid.height; row += 1) {
     /** @type {OverworldScreen[]} */
     const line = [];
     for (let col = 0; col < grid.width; col += 1) {
+      const biome = biomes[`${col},${row}`];
+      if (!biome) throw new Error(`No biome for screen ${col},${row}`);
       const cave = col === entranceAt.col && row === entranceAt.row;
-      line.push(makeScreen(seed, col, row, grid.width, grid.height, cave));
+      line.push(makeScreen(seed, col, row, grid.width, grid.height, cave, biome));
     }
     screens.push(line);
   }
   const home = screens[start.row]?.[start.col];
   if (!home) throw new Error('The start screen is missing');
-  clearSpawn(home.tiles);
+  clearSpawn(home.tiles, BIOME_LOOK.grass.floors[0]);
   const cave = findEntrance(screens);
   if (!cave) throw new Error('The overworld has no entrance');
   return {
@@ -393,28 +391,36 @@ export function overworldBeat(budgetMinutes) {
 }
 
 /**
+ * A mountain screen at least 70% of the way to the farthest screen, rounded up.
+ * If none qualifies, the mountain screen farthest from the start. Ties use the seed.
  * @param {number} seed
  * @param {number} width
  * @param {number} height
  * @param {{ col: number, row: number }} start
+ * @param {Record<string, Biome>} biomes
  */
-function pickEntranceScreen(seed, width, height, start) {
-  const rng = mulberry32(mixSeed(seed, 'entrance-screen'));
+function pickEntranceScreen(seed, width, height, start, biomes) {
   /** @type {{ col: number, row: number, dist: number }[]} */
-  const cells = [];
+  const mountains = [];
   let farthest = 0;
   for (let row = 0; row < height; row += 1) {
     for (let col = 0; col < width; col += 1) {
-      if (col === start.col && row === start.row) continue;
       const dist = Math.abs(col - start.col) + Math.abs(row - start.row);
       if (dist > farthest) farthest = dist;
-      cells.push({ col, row, dist });
+      if (biomes[`${col},${row}`] === 'mountain') mountains.push({ col, row, dist });
     }
   }
-  const far = cells.filter((cell) => cell.dist >= 2);
-  const pool = far.length > 0 ? far : cells.filter((cell) => cell.dist === farthest);
+  const need = Math.ceil(ENTRANCE_DISTANCE_SHARE * farthest);
+  const qualified = mountains.filter((cell) => cell.dist >= need);
+  let pool = qualified;
+  if (pool.length === 0) {
+    let best = 0;
+    for (const cell of mountains) if (cell.dist > best) best = cell.dist;
+    pool = mountains.filter((cell) => cell.dist === best);
+  }
+  const rng = mulberry32(mixSeed(seed, 'entrance-screen'));
   const picked = pool[Math.floor(rng() * pool.length)];
-  if (!picked) throw new Error('The grid has no screen for the entrance');
+  if (!picked) throw new Error('The grid has no mountain screen for the entrance');
   return picked;
 }
 
@@ -425,14 +431,15 @@ function pickEntranceScreen(seed, width, height, start) {
  * @param {number} width
  * @param {number} height
  * @param {boolean} cave
+ * @param {Biome} biome
  * @returns {OverworldScreen}
  */
-function makeScreen(seed, col, row, width, height, cave) {
+function makeScreen(seed, col, row, width, height, cave, biome) {
   for (let attempt = 0; attempt < RETRIES; attempt += 1) {
-    const built = tryScreen(seed, col, row, width, height, cave, attempt);
+    const built = tryScreen(seed, col, row, width, height, cave, biome, attempt);
     if (built) return built;
   }
-  return fallbackScreen(seed, col, row, width, height, cave);
+  return fallbackScreen(seed, col, row, width, height, cave, biome);
 }
 
 /**
@@ -442,25 +449,28 @@ function makeScreen(seed, col, row, width, height, cave) {
  * @param {number} width
  * @param {number} height
  * @param {boolean} cave
+ * @param {Biome} biome
  * @param {number} attempt
  * @returns {OverworldScreen | null}
  */
-function tryScreen(seed, col, row, width, height, cave, attempt) {
+function tryScreen(seed, col, row, width, height, cave, biome, attempt) {
+  const look = BIOME_LOOK[biome];
   const rng = mulberry32(mixSeed(seed, `ow:${col},${row}:${attempt}`));
-  const tiles = paintFloor(rng);
-  const gaps = paintBorder(tiles, seed, col, row, width, height);
+  const tiles = paintFloor(rng, look);
+  const gaps = paintBorder(tiles, seed, col, row, width, height, look);
   const reserve = cave ? 3 : 0;
-  paintPond(tiles, rng, reserve);
-  paintScatter(tiles, rng, reserve);
-  paintPaths(tiles, rng);
+  paintWater(tiles, rng, reserve, look);
+  if (look.cliffs) paintCliffs(tiles, rng, reserve, look);
+  paintScatter(tiles, rng, reserve, look);
+  if (look.paths) paintPaths(tiles, rng);
   /** @type {{ col: number, row: number } | null} */
   let entrance = null;
   if (cave) {
-    entrance = placeEntrance(tiles, rng);
+    entrance = placeEntrance(tiles, rng, look.entranceRock);
     if (!entrance) return null;
   }
   if (!gapsConnected(tiles, gaps, entrance)) return null;
-  return { col, row, tiles, gaps, entrance };
+  return { col, row, biome, tiles, gaps, entrance };
 }
 
 /**
@@ -470,39 +480,43 @@ function tryScreen(seed, col, row, width, height, cave, attempt) {
  * @param {number} width
  * @param {number} height
  * @param {boolean} cave
+ * @param {Biome} biome
  * @returns {OverworldScreen}
  */
-function fallbackScreen(seed, col, row, width, height, cave) {
+function fallbackScreen(seed, col, row, width, height, cave, biome) {
+  const look = BIOME_LOOK[biome];
   const rng = mulberry32(mixSeed(seed, `ow:${col},${row}:clear`));
-  const tiles = paintFloor(rng);
-  const gaps = paintBorder(tiles, seed, col, row, width, height);
+  const tiles = paintFloor(rng, look);
+  const gaps = paintBorder(tiles, seed, col, row, width, height, look);
   for (let y = 1; y < ROWS - 1; y += 1) {
     const line = tiles[y];
     if (!line) continue;
     for (let x = 1; x < COLS - 1; x += 1) {
-      if (isSolid(line[x])) line[x] = 'ow_grass_a';
+      if (isSolid(line[x])) line[x] = look.floors[0];
     }
   }
-  const entrance = cave ? placeEntrance(tiles, rng) : null;
+  const entrance = cave ? placeEntrance(tiles, rng, look.entranceRock) : null;
   if (cave && !entrance) throw new Error(`No cave tile on screen ${col},${row}`);
-  return { col, row, tiles, gaps, entrance };
+  return { col, row, biome, tiles, gaps, entrance };
 }
 
 /**
  * @param {() => number} rng
+ * @param {import('./biomes.js').BiomeLook} look
  * @returns {string[][]}
  */
-function paintFloor(rng) {
+function paintFloor(rng, look) {
   /** @type {string[][]} */
   const tiles = [];
+  const rest = (1 - FLOOR_MAIN) / 2;
   for (let row = 0; row < ROWS; row += 1) {
     /** @type {string[]} */
     const line = [];
     for (let col = 0; col < COLS; col += 1) {
       const roll = rng();
-      if (roll < GRASS_A) line.push('ow_grass_a');
-      else if (roll < GRASS_A + (1 - GRASS_A) / 2) line.push('ow_grass_b');
-      else line.push('ow_grass_c');
+      if (roll < FLOOR_MAIN) line.push(look.floors[0]);
+      else if (roll < FLOOR_MAIN + rest) line.push(look.floors[1]);
+      else line.push(look.floors[2]);
     }
     tiles.push(line);
   }
@@ -510,34 +524,36 @@ function paintFloor(rng) {
 }
 
 /**
- * Trees on the rim. A shared two-tile gap where a neighbor exists.
+ * The biome border on the rim. A shared two-tile gap where a neighbor exists.
  * @param {string[][]} tiles
  * @param {number} seed
  * @param {number} col
  * @param {number} row
  * @param {number} width
  * @param {number} height
+ * @param {import('./biomes.js').BiomeLook} look
  * @returns {Gaps}
  */
-function paintBorder(tiles, seed, col, row, width, height) {
+function paintBorder(tiles, seed, col, row, width, height, look) {
   for (let i = 0; i < COLS; i += 1) {
     const top = tiles[0];
     const bottom = tiles[ROWS - 1];
-    if (top) top[i] = 'ow_tree';
-    if (bottom) bottom[i] = 'ow_tree';
+    if (top) top[i] = look.border;
+    if (bottom) bottom[i] = look.border;
   }
   for (let i = 0; i < ROWS; i += 1) {
     const line = tiles[i];
     if (!line) continue;
-    line[0] = 'ow_tree';
-    line[COLS - 1] = 'ow_tree';
+    line[0] = look.border;
+    line[COLS - 1] = look.border;
   }
   /** @type {Gaps} */
   const gaps = { north: null, south: null, west: null, east: null };
-  if (row > 0) gaps.north = openGap(tiles, seed, col, row - 1, col, row, 'north');
-  if (row < height - 1) gaps.south = openGap(tiles, seed, col, row, col, row + 1, 'south');
-  if (col > 0) gaps.west = openGap(tiles, seed, col - 1, row, col, row, 'west');
-  if (col < width - 1) gaps.east = openGap(tiles, seed, col, row, col + 1, row, 'east');
+  const floor = look.floors[0];
+  if (row > 0) gaps.north = openGap(tiles, seed, col, row - 1, col, row, 'north', floor);
+  if (row < height - 1) gaps.south = openGap(tiles, seed, col, row, col, row + 1, 'south', floor);
+  if (col > 0) gaps.west = openGap(tiles, seed, col - 1, row, col, row, 'west', floor);
+  if (col < width - 1) gaps.east = openGap(tiles, seed, col, row, col + 1, row, 'east', floor);
   return gaps;
 }
 
@@ -549,20 +565,21 @@ function paintBorder(tiles, seed, col, row, width, height) {
  * @param {number} bCol
  * @param {number} bRow
  * @param {'north' | 'south' | 'west' | 'east'} edge
+ * @param {string} floor
  */
-function openGap(tiles, seed, aCol, aRow, bCol, bRow, edge) {
+function openGap(tiles, seed, aCol, aRow, bCol, bRow, edge, floor) {
   const origin = gapOrigin(seed, aCol, aRow, bCol, bRow);
   if (edge === 'north' || edge === 'south') {
     const line = tiles[edge === 'north' ? 0 : ROWS - 1];
     if (line) {
-      line[origin] = 'ow_grass_a';
-      line[origin + 1] = 'ow_grass_a';
+      line[origin] = floor;
+      line[origin + 1] = floor;
     }
   } else {
     const x = edge === 'west' ? 0 : COLS - 1;
     for (let step = 0; step < 2; step += 1) {
       const line = tiles[origin + step];
-      if (line) line[x] = 'ow_grass_a';
+      if (line) line[x] = floor;
     }
   }
   return origin;
@@ -581,17 +598,19 @@ function gapOrigin(seed, aCol, aRow, bCol, bRow) {
 }
 
 /**
+ * Grass ponds vary from 2 to 3. Desert oases and mountain tarns are 2x2.
  * @param {string[][]} tiles
  * @param {() => number} rng
  * @param {number} reserve
+ * @param {import('./biomes.js').BiomeLook} look
  */
-function paintPond(tiles, rng, reserve) {
-  if (rng() >= POND_CHANCE) return;
-  const size = rng() < 0.5 ? 2 : 3;
+function paintWater(tiles, rng, reserve, look) {
+  if (rng() >= look.waterChance) return;
+  const size = look.waterMin === look.waterMax ? look.waterMin : rng() < 0.5 ? look.waterMin : look.waterMax;
   const span = 10 - size + 1;
   const c0 = 1 + Math.floor(rng() * span);
   const r0 = 1 + Math.floor(rng() * span);
-  if (countBlocking(tiles) + size * size > blockCap(reserve)) return;
+  if (countBlocking(tiles) + size * size > blockCap(look.blockShare, reserve)) return;
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
       const line = tiles[r0 + y];
@@ -601,22 +620,48 @@ function paintPond(tiles, rng, reserve) {
 }
 
 /**
+ * Two short cliff lines, each 2 to 4 tiles, so the mountain has corridors.
  * @param {string[][]} tiles
  * @param {() => number} rng
  * @param {number} reserve
+ * @param {import('./biomes.js').BiomeLook} look
  */
-function paintScatter(tiles, rng, reserve) {
-  const cap = blockCap(reserve);
-  const extras = 4 + Math.floor(rng() * 5);
+function paintCliffs(tiles, rng, reserve, look) {
+  const cap = blockCap(look.blockShare, reserve);
+  for (let run = 0; run < 2; run += 1) {
+    const length = 2 + Math.floor(rng() * 3);
+    const horizontal = rng() < 0.5;
+    let col = 1 + Math.floor(rng() * 10);
+    let row = 1 + Math.floor(rng() * 10);
+    for (let step = 0; step < length; step += 1) {
+      if (col < 1 || col > 10 || row < 1 || row > 10) break;
+      if (countBlocking(tiles) >= cap) return;
+      const line = tiles[row];
+      if (line && !isSolid(line[col])) line[col] = 'mtn_cliff';
+      if (horizontal) col += 1;
+      else row += 1;
+    }
+  }
+}
+
+/**
+ * @param {string[][]} tiles
+ * @param {() => number} rng
+ * @param {number} reserve
+ * @param {import('./biomes.js').BiomeLook} look
+ */
+function paintScatter(tiles, rng, reserve, look) {
+  const cap = blockCap(look.blockShare, reserve);
+  const extras = look.scatterMin + Math.floor(rng() * look.scatterSpan);
   for (let placed = 0; placed < extras; placed += 1) {
     if (countBlocking(tiles) >= cap) return;
     const col = 1 + Math.floor(rng() * 10);
     const row = 1 + Math.floor(rng() * 10);
-    const kind = BLOCKERS[Math.floor(rng() * BLOCKERS.length)] ?? 'ow_tree';
+    const kind = look.blockers[Math.floor(rng() * look.blockers.length)] ?? look.blockers[0];
     const line = tiles[row];
     if (!line || isSolid(line[col])) continue;
     line[col] = kind;
-    if (rng() < 0.45 && countBlocking(tiles) < cap) {
+    if (rng() < PAIR_CHANCE && countBlocking(tiles) < cap) {
       const dc = rng() < 0.5 ? (rng() < 0.5 ? -1 : 1) : 0;
       const dr = dc === 0 ? (rng() < 0.5 ? -1 : 1) : 0;
       const nr = row + dr;
@@ -657,9 +702,10 @@ function paintPaths(tiles, rng) {
  * Columns 2–9 and rows 2–8, counting from 0.
  * @param {string[][]} tiles
  * @param {() => number} rng
+ * @param {string} rock
  * @returns {{ col: number, row: number } | null}
  */
-function placeEntrance(tiles, rng) {
+function placeEntrance(tiles, rng, rock) {
   /** @type {{ col: number, row: number }[]} */
   const spots = [];
   for (let row = 2; row <= 8; row += 1) {
@@ -679,9 +725,9 @@ function placeEntrance(tiles, rng) {
     if (!line || !below || !above) continue;
     if (isSolid(below[spot.col])) continue;
     line[spot.col] = 'ow_entrance';
-    line[spot.col - 1] = 'ow_rock';
-    line[spot.col + 1] = 'ow_rock';
-    above[spot.col] = 'ow_rock';
+    line[spot.col - 1] = rock;
+    line[spot.col + 1] = rock;
+    above[spot.col] = rock;
     return spot;
   }
   return null;
@@ -749,13 +795,14 @@ function flood(tiles, col, row) {
 
 /**
  * @param {string[][]} tiles
+ * @param {string} floor
  */
-function clearSpawn(tiles) {
+function clearSpawn(tiles, floor) {
   for (let row = SPAWN_ROW - 1; row <= SPAWN_ROW + 1; row += 1) {
     for (let col = SPAWN_COL - 1; col <= SPAWN_COL + 1; col += 1) {
       const line = tiles[row];
       if (!line || col < 0 || col >= COLS) continue;
-      if (isSolid(line[col])) line[col] = 'ow_grass_a';
+      if (isSolid(line[col])) line[col] = floor;
     }
   }
 }
@@ -794,10 +841,11 @@ function countBlocking(tiles) {
 }
 
 /**
+ * @param {number} share
  * @param {number} [reserve] Tiles held for the cave rocks.
  */
-function blockCap(reserve = 0) {
-  return Math.max(0, Math.floor((COLS - 2) * (ROWS - 2) * BLOCK_SHARE) - reserve);
+function blockCap(share, reserve = 0) {
+  return Math.max(0, Math.floor((COLS - 2) * (ROWS - 2) * share) - reserve);
 }
 
 /**

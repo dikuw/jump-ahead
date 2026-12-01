@@ -6,9 +6,13 @@
  */
 
 import { isSolid } from '../content/tiles.js';
+import { bearSpawns } from '../game/bear.js';
+import { BIOME_LOOK, DESERT_MIN_BUDGET, ENTRANCE_DISTANCE_SHARE, biomeSpawnChance } from '../game/biomes.js';
 import { COLS, OVERWORLD_GRIDS, ROWS } from '../game/constants.js';
+import { lizardSpawns } from '../game/lizard.js';
 import { SPAWN_COL, SPAWN_ROW, generateOverworld } from '../game/overworld.js';
 import { TILES_PER_SECOND } from '../game/sliceHero.js';
+import { spiderSpawns } from '../game/spider.js';
 
 const SEEDS = 1000;
 const BUDGETS = Object.keys(OVERWORLD_GRIDS).map((key) => Number(key));
@@ -27,10 +31,18 @@ for (const budget of BUDGETS) {
     }
     const aligned = gapFault(world);
     if (aligned) failures.push(`${budget} min seed ${seed}  ${aligned}`);
-    const distance = distanceFault(world);
+    const linked = linkFault(world);
+    if (linked) failures.push(`${budget} min seed ${seed}  ${linked}`);
+    const biomes = biomeFault(world, budget);
+    if (biomes) failures.push(`${budget} min seed ${seed}  ${biomes}`);
+    const distance = entranceFault(world);
     if (distance) failures.push(`${budget} min seed ${seed}  ${distance}`);
     const spawn = spawnFault(world);
     if (spawn) failures.push(`${budget} min seed ${seed}  ${spawn}`);
+    const crowded = blockFault(world);
+    if (crowded) failures.push(`${budget} min seed ${seed}  ${crowded}`);
+    const enemies = enemyFault(world, seed);
+    if (enemies) failures.push(`${budget} min seed ${seed}  ${enemies}`);
     if (!canReachEntrance(world)) {
       failures.push(`${budget} min seed ${seed}  entrance is not reachable from the spawn`);
     }
@@ -44,19 +56,21 @@ if (failures.length > 0) {
 }
 
 console.log(`PASS  seeds 1..${SEEDS}  budgets ${BUDGETS.join(', ')}`);
-console.log('10-minute walks at four tiles a second. Shortest is a straight line. Sweep visits screens from the bottom until the cave.');
-for (const seed of [1, 2, 3]) {
-  const world = generateOverworld(seed, 10);
-  const tiles = shortestTiles(world);
-  const sweep = sweepTiles(world);
-  const dist =
-    Math.abs(world.entrance.screenCol - world.start.col) +
-    Math.abs(world.entrance.screenRow - world.start.row);
-  const straight = tiles == null ? 'none' : `${(tiles / TILES_PER_SECOND).toFixed(1)} s`;
-  const looked = sweep == null ? 'none' : `${(sweep / TILES_PER_SECOND).toFixed(1)} s`;
-  console.log(
-    `seed ${seed}  grid ${world.width}x${world.height}  entrance (${world.entrance.screenCol},${world.entrance.screenRow})  manhattan ${dist}  straight ${straight}  sweep ${looked}`,
-  );
+console.log('Walks at four tiles a second. Shortest is a straight line. Sweep visits screens from the bottom until the cave.');
+for (const budget of [10, 20]) {
+  for (const seed of [1, 2, 3]) {
+    const world = generateOverworld(seed, budget);
+    const tiles = shortestTiles(world);
+    const sweep = sweepTiles(world);
+    const dist =
+      Math.abs(world.entrance.screenCol - world.start.col) +
+      Math.abs(world.entrance.screenRow - world.start.row);
+    const straight = tiles == null ? 'none' : `${(tiles / TILES_PER_SECOND).toFixed(1)} s`;
+    const looked = sweep == null ? 'none' : `${(sweep / TILES_PER_SECOND).toFixed(1)} s`;
+    console.log(
+      `${budget} min  seed ${seed}  grid ${world.width}x${world.height}  entrance (${world.entrance.screenCol},${world.entrance.screenRow})  manhattan ${dist}  straight ${straight}  sweep ${looked}`,
+    );
+  }
 }
 
 /**
@@ -113,26 +127,140 @@ function gapOpen(screen, edge, origin) {
 }
 
 /**
+ * Every screen is reachable from the start by crossing an aligned gap.
  * @param {import('../game/overworld.js').Overworld} world
  * @returns {string | null}
  */
-function distanceFault(world) {
-  const dist =
-    Math.abs(world.entrance.screenCol - world.start.col) +
-    Math.abs(world.entrance.screenRow - world.start.row);
-  if (world.entrance.screenCol === world.start.col && world.entrance.screenRow === world.start.row) {
-    return 'entrance is on the start screen';
-  }
-  if (dist >= 2) return null;
-  let farthest = 0;
-  for (let row = 0; row < world.height; row += 1) {
-    for (let col = 0; col < world.width; col += 1) {
-      if (col === world.start.col && row === world.start.row) continue;
-      const away = Math.abs(col - world.start.col) + Math.abs(row - world.start.row);
-      if (away > farthest) farthest = away;
+function linkFault(world) {
+  /** @type {Set<string>} */
+  const seen = new Set([`${world.start.col},${world.start.row}`]);
+  /** @type {{ col: number, row: number }[]} */
+  const queue = [{ col: world.start.col, row: world.start.row }];
+  while (queue.length > 0) {
+    const cell = queue.pop();
+    if (!cell) continue;
+    const screen = world.screens[cell.row]?.[cell.col];
+    if (!screen) return `missing screen ${cell.col},${cell.row}`;
+    /** @type {{ col: number, row: number }[]} */
+    const next = [];
+    if (screen.gaps.north != null) next.push({ col: cell.col, row: cell.row - 1 });
+    if (screen.gaps.south != null) next.push({ col: cell.col, row: cell.row + 1 });
+    if (screen.gaps.west != null) next.push({ col: cell.col - 1, row: cell.row });
+    if (screen.gaps.east != null) next.push({ col: cell.col + 1, row: cell.row });
+    for (const step of next) {
+      const key = `${step.col},${step.row}`;
+      if (seen.has(key)) continue;
+      if (!world.screens[step.row]?.[step.col]) return `a gap leaves the grid at ${key}`;
+      seen.add(key);
+      queue.push(step);
     }
   }
-  if (dist !== farthest) return `entrance distance ${dist} is under 2 and is not the farthest`;
+  if (seen.size !== world.width * world.height) return `${seen.size} of ${world.width * world.height} screens connect`;
+  return null;
+}
+
+/**
+ * @param {import('../game/overworld.js').Overworld} world
+ * @param {number} budget
+ * @returns {string | null}
+ */
+function biomeFault(world, budget) {
+  const home = world.screens[world.start.row]?.[world.start.col];
+  if (!home) return 'start screen is missing';
+  if (home.biome !== 'grass') return `start screen is ${home.biome}`;
+  const neighbors = [
+    { col: world.start.col, row: world.start.row - 1 },
+    { col: world.start.col - 1, row: world.start.row },
+    { col: world.start.col + 1, row: world.start.row },
+  ];
+  for (const cell of neighbors) {
+    const screen = world.screens[cell.row]?.[cell.col];
+    if (screen && screen.biome !== 'grass') return `neighbor ${cell.col},${cell.row} is ${screen.biome}`;
+  }
+  /** @type {Set<string>} */
+  const present = new Set();
+  for (const line of world.screens) {
+    for (const screen of line) present.add(screen.biome);
+  }
+  if (budget < DESERT_MIN_BUDGET) {
+    if (present.has('desert')) return 'a 5 minute world has desert';
+    if (!present.has('grass') || !present.has('mountain')) return 'a 5 minute world is missing grass or mountain';
+    return null;
+  }
+  if (!present.has('grass') || !present.has('desert') || !present.has('mountain')) {
+    return `biomes are ${[...present].join(', ')}`;
+  }
+  return null;
+}
+
+/**
+ * @param {import('../game/overworld.js').Overworld} world
+ * @returns {string | null}
+ */
+function entranceFault(world) {
+  const screen = world.screens[world.entrance.screenRow]?.[world.entrance.screenCol];
+  if (!screen) return 'entrance screen is missing';
+  if (screen.biome !== 'mountain') return `entrance is on ${screen.biome}`;
+  let farthest = 0;
+  let mountainFar = 0;
+  for (let row = 0; row < world.height; row += 1) {
+    for (let col = 0; col < world.width; col += 1) {
+      const away = Math.abs(col - world.start.col) + Math.abs(row - world.start.row);
+      if (away > farthest) farthest = away;
+      if (world.screens[row]?.[col]?.biome === 'mountain' && away > mountainFar) mountainFar = away;
+    }
+  }
+  const dist =
+    Math.abs(world.entrance.screenCol - world.start.col) + Math.abs(world.entrance.screenRow - world.start.row);
+  const need = Math.ceil(ENTRANCE_DISTANCE_SHARE * farthest);
+  if (dist >= need) return null;
+  if (dist === mountainFar) return null;
+  return `entrance distance ${dist} is under ${need} and is not the farthest mountain`;
+}
+
+/**
+ * @param {import('../game/overworld.js').Overworld} world
+ * @returns {string | null}
+ */
+function blockFault(world) {
+  for (const line of world.screens) {
+    for (const screen of line) {
+      let count = 0;
+      for (let row = 1; row < ROWS - 1; row += 1) {
+        for (let col = 1; col < COLS - 1; col += 1) {
+          if (isSolid(screen.tiles[row]?.[col])) count += 1;
+        }
+      }
+      const cap = Math.floor((COLS - 2) * (ROWS - 2) * BIOME_LOOK[screen.biome].blockShare);
+      if (count > cap) return `${screen.col},${screen.row} blocks ${count} tiles, cap ${cap}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * @param {import('../game/overworld.js').Overworld} world
+ * @param {number} seed
+ * @returns {string | null}
+ */
+function enemyFault(world, seed) {
+  const bears = bearSpawns(world, seed);
+  const lizards = lizardSpawns(world, seed);
+  const spiders = spiderSpawns(world, seed);
+  const startKey = `${world.start.col},${world.start.row}`;
+  if (bears[startKey] || lizards[startKey] || spiders[startKey]) return 'the start screen has an enemy';
+  for (const [key, bear] of Object.entries(bears)) {
+    const [col, row] = key.split(',').map(Number);
+    const screen = world.screens[row]?.[col];
+    if (!screen) return `spawn key ${key} has no screen`;
+    const lizard = lizards[key];
+    const spider = spiders[key];
+    const count = (bear ? 1 : 0) + (lizard ? 1 : 0) + (spider ? 1 : 0);
+    if (count > 2) return `${key} has ${count} enemies`;
+    if (bear && biomeSpawnChance(screen.biome, 'bear') === 0) return `bear on ${screen.biome} ${key}`;
+    if (lizard && biomeSpawnChance(screen.biome, 'lizard') === 0) return `lizard on ${screen.biome} ${key}`;
+    if (spider && biomeSpawnChance(screen.biome, 'spider') === 0) return `spider on ${screen.biome} ${key}`;
+  }
   return null;
 }
 
@@ -155,6 +283,11 @@ function spawnFault(world) {
   if (mouth.tiles[world.entrance.row]?.[world.entrance.col] !== 'ow_entrance') {
     return 'the entrance tile is missing';
   }
+  const framed =
+    mouth.tiles[world.entrance.row]?.[world.entrance.col - 1] === 'mtn_boulder' &&
+    mouth.tiles[world.entrance.row]?.[world.entrance.col + 1] === 'mtn_boulder' &&
+    mouth.tiles[world.entrance.row - 1]?.[world.entrance.col] === 'mtn_boulder';
+  if (!framed) return 'the entrance is not framed by mountain boulders';
   return null;
 }
 
