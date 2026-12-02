@@ -44,6 +44,7 @@ import {
 import { ghostsFromDeaths, makeGhost, stepGhosts } from './deathGhost.js';
 import { capDust, dustFromDeaths, makeDust, stepDust } from './dust.js';
 import { HERO_DEATH_SECONDS, HERO_FLASH_SECONDS, poseBones, spawnBones } from './heroDeath.js';
+import { decorLine } from './interact.js';
 import { MAIDEN_COL, MAIDEN_LINES, MAIDEN_ROW } from './maiden.js';
 import { createSliceHero, MAX_HP, stepSliceHero } from './sliceHero.js';
 
@@ -97,6 +98,7 @@ export const HEART_DROP_SECONDS = 8;
  *   pickups: HeartPickup[],
  *   runComplete: boolean,
  *   sign: string | null,
+ *   note: string | null,
  *   maidenLine: number | null,
  *   rescued: boolean,
  *   campfireHold: number,
@@ -113,6 +115,7 @@ export const HEART_DROP_SECONDS = 8;
  *   wrap?: boolean,
  *   dismiss?: boolean,
  *   usePotion?: boolean,
+ *   decor?: readonly { col: number, row: number, id: string }[],
  *   nextRoom?: string,
  *   nextTier?: number,
  * }} WorldInput
@@ -198,6 +201,8 @@ function carry(world, loaded, phase, fade, deaths) {
     dust: NO_DUST,
     bones: null,
     deathTime: 0,
+    sign: null,
+    note: null,
     maidenLine: null,
     rescued: false,
     archivistsKilled: world.archivistsKilled ?? 0,
@@ -262,6 +267,7 @@ export function createWorld(options = {}) {
     dust: NO_DUST,
     bones: null,
     deathTime: 0,
+    note: null,
     maidenLine: null,
     rescued: false,
     archivistsKilled: options.archivistsKilled ?? 0,
@@ -520,6 +526,34 @@ function interact(world, hero, interactEdge, held, dtSeconds) {
 }
 
 /**
+ * A decor line is on screen. B or a tap closes it.
+ * Enemies, shots, drops, and timers stay where they are.
+ * A potion still drinks. Movement and the sword do not run.
+ * @param {SliceWorld} world
+ * @param {WorldInput} input
+ * @returns {{ world: SliceWorld, events: WorldEvent[] }}
+ */
+function stepNote(world, input) {
+  let hero = world.hero;
+  let potions = world.potions ?? 0;
+  let potionsUsed = world.potionsUsed ?? 0;
+  /** @type {WorldEvent[]} */
+  const events = [];
+  if (input.usePotion && potions > 0 && hero.hp > 0 && hero.hp < MAX_HP) {
+    potions -= 1;
+    potionsUsed += 1;
+    hero = { ...hero, hp: Math.min(MAX_HP, hero.hp + POTION_HEAL) };
+    events.push('potion');
+    events.push({ type: 'potion_drink' });
+  }
+  const note = input.interact === true || input.dismiss === true ? null : world.note;
+  if (hero === world.hero && potions === (world.potions ?? 0) && note === world.note) {
+    return { world, events };
+  }
+  return { world: { ...world, hero, potions, potionsUsed, note }, events };
+}
+
+/**
  * @param {SliceWorld} world
  * @param {WorldInput} input
  * @param {number} dtSeconds
@@ -527,6 +561,7 @@ function interact(world, hero, interactEdge, held, dtSeconds) {
  * @returns {{ world: SliceWorld, events: WorldEvent[] }}
  */
 function stepPlay(world, input, dtSeconds, tiles) {
+  if (world.note) return stepNote(world, input);
   /** @type {WorldEvent[]} */
   const events = [];
   let hero = world.hero;
@@ -771,6 +806,11 @@ function stepPlay(world, input, dtSeconds, tiles) {
   const sign = spoken.sign;
   const maidenLine = spoken.maidenLine;
   const rescued = spoken.rescued;
+  const openedNote =
+    input.interact === true && !sign && maidenLine == null
+      ? decorLine(world, hero, input.decor ?? [])
+      : null;
+  const note = openedNote ?? null;
   const campfireHold = used.campfireHold;
   const wrapUp = world.wrapUp || input.wrap === true;
   const room = applyRoom({ ...world, lootTaken }, hero, monks, boss, archivists);
@@ -832,6 +872,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
         ...carried,
         pickups: NO_PICKUPS,
         sign: null,
+        note: null,
         maidenLine: null,
         rescued: false,
         campfireHold: 0,
@@ -867,6 +908,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
     ghosts === (world.ghosts ?? NO_GHOSTS) &&
     dust === (world.dust ?? NO_DUST) &&
     sign === world.sign &&
+    note === (world.note ?? null) &&
     maidenLine === (world.maidenLine ?? null) &&
     rescued === (world.rescued === true) &&
     campfireHold === world.campfireHold &&
@@ -892,6 +934,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
       lootTaken,
       ...carried,
       sign,
+      note,
       maidenLine,
       rescued,
       campfireHold,

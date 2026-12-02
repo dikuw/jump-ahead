@@ -61,7 +61,7 @@ A killed monk, archivist, or Warden leaves the fight on the same step as before.
 
 ## Overworld
 
-Begin starts on the overworld. Each screen is 12×12 and shown whole. The grid is in `OVERWORLD_GRIDS`: 5 minutes is 3×3, 10 is 4×3, 15 is 5×3, 20 is 5×4, 25 is 6×4, and 30 is 6×5. The hero starts on the bottom row of screens, in the middle column, or the left of the two middle columns when the width is even. That screen is grassland. The spawn tile is column 5, row 10, the left of the two center columns on the last interior row. A 3×3 of blocking tiles around it is cleared, including the three border trees directly south. Those trees are not a gap, so the hero cannot walk off the bottom of the map.
+Begin starts on the overworld. Each screen is 12×12 and shown whole. The grid is in `OVERWORLD_GRIDS`: 5 minutes is 3×3, 10 is 4×3, 15 is 5×3, 20 is 5×4, 25 is 6×4, and 30 is 6×5. The hero starts on the bottom row of screens, in the middle column, or the left of the two middle columns when the width is even. That screen is grassland. The spawn tile is column 5, row 10, the left of the two center columns on the last interior row. Blocking tiles beside and above it are cleared. The three border trees directly south stay, so the bottom edge looks closed. There is no gap there, and the hero cannot walk off the bottom of the map.
 
 Where a neighbor exists, both screens share a two-tile gap whose start is column or row 4, 5, 6, or 7, from the seed. Outside edges have no gap. The gap tiles are that screen's main floor. Grass, sand, mountain ground, path, and the entrance are walkable. Trees, bushes, rocks, cacti, pines, boulders, cliffs, and water stop the hero the way a wall does. The sword does not change them. The B button is on the pad and does nothing out here.
 
@@ -174,3 +174,11 @@ Estimates in minutes, min / typical / max. The overworld is 0.625 / 1.25 / 2.5, 
 On the 161 long runs the warden averages 2.29 minutes, against its 1.5 estimate, and it is the largest share of those runs. The exit, maiden, campfire, and start stay on their estimates. The median long run is 0.26 minutes past 5.75. The maiden's 0.30 is in every run and is why the mean moved from 4.93 to 5.23. Dropping her sampled time returns 831 of 1000 inside the window.
 
 Two estimate changes would move the 798. Neither is applied. Lowering the maiden typical from 0.3 to 0.2, with the band moved to 0.15 / 0.2 / 0.35, puts 815 of 1000 inside. Lowering the warden typical from 1.5 to 1.35, leaving its 1.0 and 2.2 ends in place, puts 838 of 1000 inside. A smaller overworld share at 5 minutes would leave the 798 where it is, because that beat is not in the measured total.
+
+## Decor messages
+
+B in a dungeon room reads the nearest decor or pillar within one tile, including the eight around the hero and the tile underfoot. The lines live in `content/interactMessages.js`. B again closes the box, and another press reads the same line again. A chest, sign, campfire, or the maiden on the faced tile wins, and no decor line opens. While the line is up, the hero does not walk, the sword does not swing, and enemies, shots, drops, and timers stay put. The active-play clock is held the same way a pause holds it, without the pause menu. The line is not saved and not written to the log. A relaunch resumes paused with the box closed. A potion still drinks while the line is up. The overworld has no decor lines.
+
+The text box wraps instead of shrinking the font. The longest line is the pillar, at 62 characters. At font 14 it wraps to two lines, and the box grows to fit them.
+
+`npm run simulate:slice` is still the 798/1000 miss. This was not played on a phone. Walk up to each decor kind and a pillar, read it, close it, and read it again. Stand where two are in range. Stand at a chest and at the campfire and press B.

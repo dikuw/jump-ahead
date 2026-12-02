@@ -53,7 +53,7 @@ const RETRIES = 20;
 const GAP_MIN = 4;
 const GAP_SPAN = 4;
 
-/** Bottom interior, left of the two center columns. The 3x3 around it is cleared. */
+/** Bottom interior, left of the two center columns. The tiles around it are cleared. The south border stays. */
 export const SPAWN_COL = 5;
 export const SPAWN_ROW = 10;
 
@@ -799,6 +799,8 @@ function flood(tiles, col, row) {
  */
 function clearSpawn(tiles, floor) {
   for (let row = SPAWN_ROW - 1; row <= SPAWN_ROW + 1; row += 1) {
+    // The south edge of the map has no gap. Leave those trees so it does not look open.
+    if (row >= ROWS - 1) continue;
     for (let col = SPAWN_COL - 1; col <= SPAWN_COL + 1; col += 1) {
       const line = tiles[row];
       if (!line || col < 0 || col >= COLS) continue;

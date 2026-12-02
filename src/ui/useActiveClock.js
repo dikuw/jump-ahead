@@ -18,6 +18,7 @@ export function useActiveClock(initial = null) {
   const [paused, setPausedState] = useState(initial?.paused === true);
   const [now, setNow] = useState(() => Date.now());
   const pausedRef = useRef(initial?.paused === true);
+  const heldRef = useRef(false);
   const appActiveRef = useRef(AppState.currentState === 'active');
   const clockRef = useRef(
     initial
@@ -29,7 +30,7 @@ export function useActiveClock(initial = null) {
     clockRef.current = setClockRunning(
       clockRef.current,
       at,
-      !userPaused && appActive,
+      !userPaused && !heldRef.current && appActive,
     );
     setNow(at);
   }, []);
@@ -57,9 +58,19 @@ export function useActiveClock(initial = null) {
     [apply],
   );
 
+  const setHeld = useCallback(
+    (value) => {
+      if (heldRef.current === value) return;
+      heldRef.current = value;
+      apply(pausedRef.current, appActiveRef.current, Date.now());
+    },
+    [apply],
+  );
+
   const reset = useCallback(() => {
     const at = Date.now();
     pausedRef.current = false;
+    heldRef.current = false;
     setPausedState(false);
     clockRef.current = setClockRunning(createClock(at), at, appActiveRef.current);
     setNow(at);
@@ -74,6 +85,7 @@ export function useActiveClock(initial = null) {
     ...readClock(clockRef.current, now, DEV_TIME_SCALE),
     paused,
     setPaused,
+    setHeld,
     reset,
     snapshot,
   };

@@ -171,6 +171,9 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   const interactHeldRef = useRef(false);
   const dismissRef = useRef(false);
   const pausedRef = useRef(resume != null);
+  const holdClockRef = useRef(active.setHeld);
+  holdClockRef.current = active.setHeld;
+  const decorRef = useRef(/** @type {{ col: number, row: number, id: string }[]} */ ([]));
   const persistRef = useRef(() => {});
   const appActiveRef = useRef(AppState.currentState !== 'background');
   const orderRef = useRef(/** @type {string[]} */ ([]));
@@ -316,6 +319,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
     };
 
     const tick = (now) => {
+      holdClockRef.current(worldRef.current.note != null && worldRef.current.phase === 'play');
       const frozen = pausedRef.current || !appActiveRef.current || doneRef.current;
       if (frozen) {
         clock.last = now;
@@ -327,14 +331,16 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       const events = [];
       let changed = false;
       advance(clock, now, (dt) => {
+        const reading = worldRef.current.note != null;
         const stick = moveRef.current;
         const walking =
+          !reading &&
           worldRef.current.phase === 'play' &&
           !worldRef.current.runComplete &&
           !!stick &&
           (stick.x !== 0 || stick.y !== 0);
         walkRef.current = walking ? walkRef.current + dt : 0;
-        fireRef.current += dt;
+        if (!reading) fireRef.current += dt;
         const attack = attackRef.current;
         const interact = interactRef.current;
         const dismiss = dismissRef.current;
@@ -352,6 +358,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
             interactHeld: interactHeldRef.current,
             dismiss,
             usePotion,
+            decor: decorRef.current,
           },
           dt,
         );
@@ -359,13 +366,14 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
           worldRef.current = result.world;
           changed = true;
         }
-        if (worldRef.current.roomName === 'maiden' && worldRef.current.phase === 'play') {
+        if (worldRef.current.roomName === 'maiden' && worldRef.current.phase === 'play' && worldRef.current.note == null) {
           maidenTimeRef.current += dt;
         }
         events.push(...result.events);
       });
       if (scheduleNextRoom()) changed = true;
       if (changed) setWorld(worldRef.current);
+      holdClockRef.current(worldRef.current.note != null && worldRef.current.phase === 'play');
       const frame = walkRef.current > 0 ? Math.floor(walkRef.current / WALK_FRAME_SECONDS) % 4 : 0;
       if (frame !== walkFrameRef.current) {
         walkFrameRef.current = frame;
@@ -512,6 +520,8 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
     () => placeDecor(roomByName(world.roomName), opened.seed, tension.index, tension.tier),
     [world.roomName, opened.seed, tension.index, tension.tier],
   );
+  decorRef.current = decor;
+  const line = world.sign || world.note;
   const torchLeft = budget > 0 ? Math.max(0, (budget - active.activeMinutes) / budget) : 0;
 
   useEffect(() => {
@@ -864,7 +874,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
             />
           ) : null}
           </Animated.View>
-          {world.sign ? (
+          {line ? (
             <View
               pointerEvents="none"
               style={{
@@ -876,12 +886,11 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
                 justifyContent: 'center',
                 backgroundColor: palette.darkest,
                 paddingHorizontal: 8,
+                paddingVertical: 6,
               }}>
               <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                style={{ color: palette.ui.text, fontSize: 14, textAlign: 'center' }}>
-                {world.sign}
+                style={{ color: palette.ui.text, fontSize: 14, lineHeight: 18, textAlign: 'center' }}>
+                {line}
               </Text>
             </View>
           ) : null}
@@ -924,7 +933,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
           <HudButton label="Pause" fill onPress={() => setSlicePaused(true)} />
         </View>
       </View>
-      {world.sign ? (
+      {line ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Dismiss"

@@ -271,10 +271,13 @@ function enemyFault(world, seed) {
 function spawnFault(world) {
   const screen = world.screens[world.start.row]?.[world.start.col];
   if (!screen) return 'start screen is missing';
-  for (let row = SPAWN_ROW - 1; row <= SPAWN_ROW + 1; row += 1) {
+  for (let row = SPAWN_ROW - 1; row <= SPAWN_ROW; row += 1) {
     for (let col = SPAWN_COL - 1; col <= SPAWN_COL + 1; col += 1) {
       if (isSolid(screen.tiles[row]?.[col])) return `spawn cell ${col},${row} is blocked`;
     }
+  }
+  for (let col = SPAWN_COL - 1; col <= SPAWN_COL + 1; col += 1) {
+    if (!isSolid(screen.tiles[ROWS - 1]?.[col])) return `south border ${col} is open on the start screen`;
   }
   const mouth = world.screens[world.entrance.screenRow]?.[world.entrance.screenCol];
   if (!mouth) return 'entrance screen is missing';
