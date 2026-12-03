@@ -125,9 +125,22 @@ test('the special chest has no enemies, and a second chest is its own', () => {
     { ...idle, interact: true },
     1 / 60,
   );
-  assert.equal(opened.world.potions, 1);
+  assert.equal(opened.world.potions, 0);
+  assert.equal(opened.world.hasKey, true);
+  assert.equal(opened.world.keyChestOpened, true);
+  assert.equal(opened.world.note, 'You found an iron key.');
   assert.ok(opened.world.openedChests.includes(maze.specialId));
   assert.equal(opened.world.tiles[spot.row][spot.col], 'chestOpen');
+  const closed = stepWorld(opened.world, { ...idle, interact: true }, 1 / 60);
+  assert.equal(closed.world.note, null);
+  const died = stepWorld(
+    { ...closed.world, phase: 'fadeOut', fade: 1, hero: { ...closed.world.hero, hp: 0 } },
+    idle,
+    0.4,
+  );
+  assert.equal(died.world.hasKey, true);
+  assert.ok(died.world.openedChests.includes(maze.specialId));
+  assert.equal(died.world.tiles[spot.row][spot.col], 'chestOpen');
   assert.ok(maze.secondChestId);
   const second = createWorld({
     maze,
@@ -138,6 +151,18 @@ test('the special chest has no enemies, and a second chest is its own', () => {
   });
   assert.equal(second.tiles[spot.row][spot.col], 'chest');
   assert.equal(second.monks.length, 0);
+  assert.equal(second.hasKey, false);
+  const potion = stepWorld(
+    {
+      ...second,
+      hero: { ...second.hero, x: (spot.col - 1) * TILE, y: spot.row * TILE, facing: 'right' },
+    },
+    { ...idle, interact: true },
+    1 / 60,
+  );
+  assert.equal(potion.world.potions, 1);
+  assert.equal(potion.world.hasKey, false);
+  assert.equal(potion.world.note, null);
 });
 
 test('death resets only the current room, and the warden keeps his HP', () => {
@@ -207,4 +232,86 @@ test('wrap it up enters an empty antechamber', () => {
   const ante = stepWorld(left.world, idle, 0.2);
   assert.equal(ante.world.mazeId, maze.anteId);
   assert.equal(ante.world.monks.length, 0);
+  assert.equal(ante.world.bossDoorUnlocked, true);
+  assert.equal(ante.world.doorUnlock, 'wrap_it_up');
+  assert.equal(ante.world.hasKey, false);
+  const bossDoor = DOOR_AT[maze.bossDir];
+  assert.equal(ante.world.tiles[bossDoor.row][bossDoor.col], 'doorOpen');
+  assert.equal(started.tiles[bossDoor.row][bossDoor.col], 'doorOpen');
+  assert.equal(started.doorUnlock, 'wrap_it_up');
+});
+
+test('the boss door stays locked until the key, and a save keeps it', () => {
+  const maze = buildMaze(createRunState(10, 4));
+  const ante = createWorld({ maze, mazeId: maze.anteId, hp: 5, cleared: [maze.anteId] });
+  const door = DOOR_AT[maze.bossDir];
+  assert.equal(ante.tiles[door.row][door.col], 'doorLocked');
+  const inside = standCell(ante.roomName, maze.bossDir);
+  const push = { north: { x: 0, y: -1 }, south: { x: 0, y: 1 }, east: { x: 1, y: 0 }, west: { x: -1, y: 0 } }[
+    maze.bossDir
+  ];
+  let blocked = {
+    ...ante,
+    hero: { ...ante.hero, x: inside.col * TILE, y: inside.row * TILE },
+  };
+  for (let frame = 0; frame < 60; frame += 1) {
+    blocked = stepWorld(blocked, { move: push, attack: false }, 1 / 60).world;
+  }
+  const col = Math.floor((blocked.hero.x + TILE / 2) / TILE);
+  const row = Math.floor((blocked.hero.y + TILE / 2) / TILE);
+  assert.equal(blocked.phase, 'play');
+  assert.equal(blocked.nextMazeId, null);
+  assert.notEqual(`${col},${row}`, `${door.col},${door.row}`);
+  assert.equal(blocked.tiles[door.row][door.col], 'doorLocked');
+
+  const locked = stepWorld(
+    blocked,
+    { move: null, attack: false, interact: true, decor: [{ col: inside.col, row: inside.row, id: 'decor_skull' }] },
+    1 / 60,
+  );
+  assert.equal(locked.world.note, 'The door is locked.');
+  assert.equal(locked.world.hasKey, false);
+  assert.equal(locked.events.some((event) => event && event.type === 'door_open'), false);
+
+  const keyed = stepWorld(
+    {
+      ...ante,
+      hasKey: true,
+      keyChestOpened: true,
+      hero: { ...ante.hero, x: inside.col * TILE, y: inside.row * TILE },
+    },
+    { move: null, attack: false, interact: true },
+    1 / 60,
+  );
+  assert.equal(keyed.world.note, 'The key turns. The door swings open.');
+  assert.equal(keyed.world.hasKey, false);
+  assert.equal(keyed.world.keyChestOpened, true);
+  assert.equal(keyed.world.bossDoorUnlocked, true);
+  assert.equal(keyed.world.doorUnlock, 'key');
+  assert.equal(keyed.world.tiles[door.row][door.col], 'doorOpen');
+  assert.equal(keyed.events.filter((event) => event && event.type === 'door_open').length, 1);
+
+  const resumed = createWorld({
+    maze,
+    mazeId: maze.anteId,
+    hp: 5,
+    cleared: [maze.anteId],
+    openedChests: [maze.specialId],
+    hasKey: false,
+    keyChestOpened: true,
+    bossDoorUnlocked: true,
+    doorUnlock: 'key',
+  });
+  assert.equal(resumed.hasKey, false);
+  assert.equal(resumed.keyChestOpened, true);
+  assert.equal(resumed.bossDoorUnlocked, true);
+  assert.equal(resumed.tiles[door.row][door.col], 'doorOpen');
+  assert.ok(resumed.openedChests.includes(maze.specialId));
+
+  const boss = createWorld({ maze, mazeId: 'boss', hp: 5 });
+  const back = DOOR_AT[OPPOSITE[maze.bossDir]];
+  assert.equal(boss.tiles[back.row][back.col], 'doorLocked');
+  const clear = stepWorld({ ...boss, boss: { ...boss.boss, hp: 0, alive: false } }, idle, 1 / 60);
+  assert.equal(clear.world.tiles[back.row][back.col], 'doorOpen');
+  assert.equal(clear.world.bossDoorUnlocked, false);
 });

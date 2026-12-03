@@ -852,8 +852,8 @@ test('the maiden blocks the hero, and the rescue text ends the run', () => {
   const after = stepWorld(finished.world, { move: { x: 1, y: 0 }, attack: true }, 1 / 60);
   assert.equal(after.world.hero.x, finished.world.hero.x);
 
-  const saved = parseSliceResume({
-    version: 4,
+  const body = {
+    version: 5,
     mazeElapsed: 0,
     mazePace: 1,
     mazeId: '0,0',
@@ -862,6 +862,11 @@ test('the maiden blocks the hero, and the rescue text ends the run', () => {
     openedChests: [],
     wrapPending: false,
     wardenHp: null,
+    hasKey: true,
+    keyChestOpened: true,
+    bossDoorUnlocked: true,
+    doorUnlock: 'key',
+    keyFoundMinutes: 1.25,
     seed: 1,
     budget: 10,
     startedAt: '2026-01-01T00:00:00.000Z',
@@ -896,9 +901,17 @@ test('the maiden blocks the hero, and the rescue text ends the run', () => {
       forceFinale: false,
       completed: [{ beatId: 'slice_exit', actualMinutes: 0.5, pausedMinutes: 0 }],
     },
-  });
+  };
+  const saved = parseSliceResume(body);
   assert.equal(saved && saved.roomName, 'maiden');
   assert.equal(saved && saved.beatId, 'slice_maiden');
+  assert.equal(saved && saved.hasKey, true);
+  assert.equal(saved && saved.keyChestOpened, true);
+  assert.equal(saved && saved.bossDoorUnlocked, true);
+  assert.equal(saved && saved.doorUnlock, 'key');
+  assert.equal(saved && saved.keyFoundMinutes, 1.25);
+  assert.equal(parseSliceResume({ ...body, version: 4 }), null);
+  assert.equal(parseSliceResume({ ...body, doorUnlock: null }), null);
 });
 
 test('archivists replace the farthest markers, and only in tiers 1 and 2', () => {

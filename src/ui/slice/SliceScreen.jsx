@@ -107,6 +107,11 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       cleared: resume ? resume.cleared : undefined,
       visited: resume ? resume.visited : undefined,
       openedChests: resume ? resume.openedChests : undefined,
+      hasKey: resume ? resume.hasKey === true : false,
+      keyChestOpened: resume ? resume.keyChestOpened === true : false,
+      bossDoorUnlocked: resume ? resume.bossDoorUnlocked === true : false,
+      doorUnlock:
+        resume && (resume.doorUnlock === 'key' || resume.doorUnlock === 'wrap_it_up') ? resume.doorUnlock : null,
       archivistsKilled: resume ? resume.archivistsKilled : undefined,
       inkHitsTaken: resume ? resume.inkHitsTaken : undefined,
     }),
@@ -148,6 +153,9 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   );
   const wrapUsedRef = useRef(
     handoff?.forceFinale === true || resume?.wrapUp === true || resume?.director?.forceFinale === true,
+  );
+  const keyFoundRef = useRef(
+    resume && typeof resume.keyFoundMinutes === 'number' ? resume.keyFoundMinutes : null,
   );
   const overworldLogRef = useRef({
     seconds: handoff ? /** @type {number} */ (handoff.overworldSeconds) : 0,
@@ -301,6 +309,11 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
           return maidenBeat ? Math.round(maidenBeat.actualMinutes * 60) : 0;
         })(),
         rescued: worldRef.current.rescued === true,
+        key_found: worldRef.current.keyChestOpened === true,
+        key_found_seconds:
+          keyFoundRef.current == null ? 0 : Math.round(keyFoundRef.current * 60),
+        door_unlocked: worldRef.current.bossDoorUnlocked === true,
+        door_unlocked_by: worldRef.current.doorUnlock ?? null,
         rooms_total: worldRef.current.maze?.count ?? 0,
         rooms_visited: (worldRef.current.visited ?? []).filter((id) => {
           const kind = worldRef.current.maze?.rooms[id]?.kind;
@@ -435,6 +448,9 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
         setFireFrame(nextFire);
       }
       for (const event of events) {
+        if (event && typeof event === 'object' && event.type === 'key_found' && keyFoundRef.current == null) {
+          keyFoundRef.current = snapshotRef.current().activeMinutes;
+        }
         const sound = soundIdFor(event);
         if (sound) playSound(sound);
       }
@@ -578,6 +594,11 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       cleared: (current.cleared ?? []).slice(),
       openedChests: (current.openedChests ?? []).slice(),
       wardenHp: current.savedBossHp ?? null,
+      hasKey: current.hasKey === true,
+      keyChestOpened: current.keyChestOpened === true,
+      bossDoorUnlocked: current.bossDoorUnlocked === true,
+      doorUnlock: current.doorUnlock ?? null,
+      keyFoundMinutes: keyFoundRef.current,
     });
   };
   const decorIndex = mazeRoom ? mazeRoom.decorIndex : tension.index;
@@ -591,7 +612,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
 
   useEffect(() => {
     persistRef.current();
-  }, [world.roomName, world.mazeId]);
+  }, [world.roomName, world.mazeId, world.hasKey, world.keyChestOpened, world.bossDoorUnlocked, world.doorUnlock]);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -627,6 +648,9 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
                   {`x${world.potions}`}
                 </Text>
               </>
+            ) : null}
+            {world.hasKey === true ? (
+              <TileImage source={require('../../../assets/sprites/item_key.png')} size={tilePoints - 2} />
             ) : null}
           </View>
           <Text
@@ -993,6 +1017,17 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
               if (wrapUsedRef.current) return;
               wrapUsedRef.current = true;
               runRef.current = { ...runRef.current, forceFinale: true };
+              const current = worldRef.current;
+              const unlock =
+                current.doorUnlock === 'key' || current.doorUnlock === 'wrap_it_up' ? current.doorUnlock : 'wrap_it_up';
+              worldRef.current = {
+                ...current,
+                wrapUp: true,
+                wrapPending: current.wrapUp ? current.wrapPending === true : true,
+                bossDoorUnlocked: true,
+                doorUnlock: unlock,
+              };
+              setWorld(worldRef.current);
             }}
           />
           <HudButton label="Pause" fill onPress={() => setSlicePaused(true)} />

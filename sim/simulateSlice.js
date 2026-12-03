@@ -4,17 +4,22 @@
  * Maze explorer against the slice beat library.
  * Run from the project root: npm run simulate:slice
  *
- * The bot walks the maze depth-first. A room's first visit takes its typical
- * minutes times a lognormal factor whose mean is 1 (sigma 0.15). Each combat
- * room then has a 10–20% chance of a death retry that adds 0.3–0.6 minutes.
+ * The bot walks depth-first until it first enters the key chest, then walks
+ * from that room to the antechamber and fights the boss, the exit, and the
+ * maiden. That first visit is the chest opening. Turning the key adds no time.
+ * Branches the walk would have taken after the key are skipped.
+ * A room's first visit takes its typical minutes times a lognormal factor
+ * whose mean is 1 (sigma 0.15). Each combat room then has a 10–20% chance
+ * of a death retry that adds 0.3–0.6 minutes.
  * The boss fight uses that same factor, then a geometric number of deaths at
- * p 0.5 per attempt. Each of those deaths adds 0.15–0.3 minutes. A return to
- * a cleared room adds only the crossing time. A run is flawless when the boss
- * death count is zero.
+ * p 0.5 per attempt. Each of those deaths adds 0.15–0.3 minutes. A return
+ * from a branch taken before the key adds only the crossing time.
+ * A run is flawless when the boss death count is zero.
  *
  * Crossing one room is 9 tiles at 4 tiles a second, 0.0375 minutes. The first
- * room has no inbound crossing. Every later step, including the walk back
- * from a dead end, pays it.
+ * room has no inbound crossing. Every later step pays it, including the walk
+ * back from a dead end taken before the key, and the walk from the key to
+ * the antechamber.
  *
  * At 5 minutes the run must finish within ±15% on at least 80% of runs,
  * always end on the boss room, then the exit room, then the maiden room,
@@ -65,9 +70,42 @@ function roomMinutes(beat, rng) {
 }
 
 /**
- * @param {number} budget
- * @param {number} seed
+ * Rooms from `fromId` to `toId`, not including the start.
+ * Boss, exit, and maiden are not maze steps.
+ * @param {import('../game/maze.js').Maze} maze
+ * @param {string} fromId
+ * @param {string} toId
+ * @returns {string[]}
  */
+function route(maze, fromId, toId) {
+  /** @type {Map<string, string | null>} */
+  const prev = new Map([[fromId, null]]);
+  /** @type {string[]} */
+  const queue = [fromId];
+  while (queue.length > 0) {
+    const id = queue.shift();
+    if (!id || id === toId) break;
+    for (const nextId of Object.values(maze.rooms[id]?.links ?? {})) {
+      if (nextId === maze.bossId || nextId === maze.exitId || nextId === maze.maidenId) continue;
+      if (prev.has(nextId)) continue;
+      prev.set(nextId, /** @type {string} */ (id));
+      queue.push(nextId);
+    }
+  }
+  if (!prev.has(toId)) throw new Error(`No path from ${fromId} to ${toId}`);
+  /** @type {string[]} */
+  const forward = [];
+  let cursor = toId;
+  while (cursor !== fromId) {
+    forward.push(cursor);
+    const before = prev.get(cursor);
+    if (!before) throw new Error(`Broken path at ${cursor}`);
+    cursor = before;
+  }
+  forward.reverse();
+  return forward;
+}
+
 /**
  * @param {number} budget
  * @param {number} seed
@@ -122,12 +160,17 @@ function play(budget, seed) {
     });
     for (const child of children) {
       walk(child, id);
+      if (seen.has(maze.specialId)) return;
       active += WALK_MINUTES;
     }
   }
 
   walk(maze.startId, null);
-  for (let index = 1; index < maze.pathIds.length; index += 1) active += WALK_MINUTES;
+  if (!seen.has(maze.specialId)) throw new Error(`Explorer missed the key chest ${maze.specialId}`);
+  for (const id of route(maze, maze.specialId, maze.anteId)) {
+    if (seen.has(id)) active += WALK_MINUTES;
+    else enter(id, maze.specialId);
+  }
   for (const id of [maze.bossId, maze.exitId, maze.maidenId]) {
     active += WALK_MINUTES;
     const beat = sliceBeatById(maze.rooms[id]?.beatId ?? '');
@@ -314,6 +357,7 @@ function checkLayouts() {
     );
   }
   console.log(`crossing ${WALK_MINUTES} min (9 tiles at 4 tiles a second)`);
+  console.log('the explorer opens the key chest, then walks to the antechamber');
   return faults;
 }
 

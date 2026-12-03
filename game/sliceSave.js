@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * Saved slice run. Version 4 drops saves from before the dungeon maze,
+ * Saved slice run. Version 5 drops saves from before the iron key,
  * including in-progress overworld saves.
  * Plain ESM: do not import React, React Native, or Expo.
  */
@@ -13,7 +13,7 @@ import { MAX_HP } from './sliceHero.js';
 import { POTION_CAP } from './sliceWorld.js';
 
 /** Bump this when the saved shape changes. Older saves are discarded. */
-export const SLICE_RESUME_VERSION = 4;
+export const SLICE_RESUME_VERSION = 5;
 
 export const BUDGET_STEPS = [5, 10, 15, 20, 25, 30];
 
@@ -107,6 +107,16 @@ export function parseSliceResume(raw) {
   if (!(saved.wardenHp === null || (typeof saved.wardenHp === 'number' && saved.wardenHp >= 0 && saved.wardenHp <= BOSS_HP))) {
     return null;
   }
+  if (typeof saved.hasKey !== 'boolean' || typeof saved.keyChestOpened !== 'boolean') return null;
+  if (typeof saved.bossDoorUnlocked !== 'boolean') return null;
+  if (saved.doorUnlock !== null && saved.doorUnlock !== 'key' && saved.doorUnlock !== 'wrap_it_up') return null;
+  if (saved.bossDoorUnlocked === true && saved.doorUnlock == null) return null;
+  if (saved.bossDoorUnlocked !== true && saved.doorUnlock != null) return null;
+  if (saved.keyFoundMinutes !== null && (typeof saved.keyFoundMinutes !== 'number' || saved.keyFoundMinutes < 0)) {
+    return null;
+  }
+  if (saved.keyChestOpened === true && typeof saved.keyFoundMinutes !== 'number') return null;
+  if (saved.keyChestOpened !== true && saved.keyFoundMinutes !== null) return null;
   return saved;
 }
 
