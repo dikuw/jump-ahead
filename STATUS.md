@@ -163,7 +163,7 @@ The overworld beat is still 25% of the budget. `engine/director.js` is unchanged
 
 ## Five-minute grid
 
-The 5-minute grid is 3×3. The other budgets are unchanged. On all 1000 seeds the start screen and the screens above, left, and right of it are grass, the mountain region has at least one screen, and the cave screen is at least 70% of the way to the farthest screen. None of those seeds needed the farthest-mountain fallback. A saved 5-minute run from the old 3×2 grid is dropped on load, because the saved width and height no longer match. The save version is still 3.
+The 5-minute grid is 3×3. The other budgets are unchanged. On all 1000 seeds the start screen and the screens above, left, and right of it are grass, the mountain region has at least one screen, and the cave screen is at least 70% of the way to the farthest screen. None of those seeds needed the farthest-mountain fallback. A saved 5-minute run from the old 3×2 grid is dropped on load. Save version 4 drops every version 3 save, overworld and dungeon.
 
 The 5-minute slice window is unchanged by the grid. `simulate:slice` never walks the overworld, so the 3×2 figures and the 3×3 figures are the same. The gate is `|active - 5| <= 0.75` on at least 800 of 1000 runs. 0.75 is 15% of the 5-minute budget. Active is the sum of sampled dungeon minutes: each beat's typical time times a lognormal, plus a combat extra and boss-death retries. It does not include the overworld.
 
@@ -175,10 +175,36 @@ On the 161 long runs the warden averages 2.29 minutes, against its 1.5 estimate,
 
 Two estimate changes would move the 798. Neither is applied. Lowering the maiden typical from 0.3 to 0.2, with the band moved to 0.15 / 0.2 / 0.35, puts 815 of 1000 inside. Lowering the warden typical from 1.5 to 1.35, leaving its 1.0 and 2.2 ends in place, puts 838 of 1000 inside. A smaller overworld share at 5 minutes would leave the 798 where it is, because that beat is not in the measured total.
 
+That 798 is the straight-line measurement. The maze explorer in the next section replaces it.
+
 ## Decor messages
 
 B in a dungeon room reads the nearest decor or pillar within one tile, including the eight around the hero and the tile underfoot. The lines live in `content/interactMessages.js`. B again closes the box, and another press reads the same line again. A chest, sign, campfire, or the maiden on the faced tile wins, and no decor line opens. While the line is up, the hero does not walk, the sword does not swing, and enemies, shots, drops, and timers stay put. The active-play clock is held the same way a pause holds it, without the pause menu. The line is not saved and not written to the log. A relaunch resumes paused with the box closed. A potion still drinks while the line is up. The overworld has no decor lines.
 
 The text box wraps instead of shrinking the font. The longest line is the pillar, at 62 characters. At font 14 it wraps to two lines, and the box grows to fit them.
 
-`npm run simulate:slice` is still the 798/1000 miss. This was not played on a phone. Walk up to each decor kind and a pillar, read it, close it, and read it again. Stand where two are in range. Stand at a chest and at the campfire and press B.
+`npm run simulate:slice` is no longer the 798/1000 miss. The maze section has the new numbers. This was not played on a phone. Walk up to each decor kind and a pillar, read it, close it, and read it again. Stand where two are in range. Stand at a chest and at the campfire and press B.
+
+## Maze
+
+The dungeon is a tree of rooms, grown once when the hero enters the cave. The same seed, budget, elapsed time, and pace grow the same tree. The director still supplies the room count and the beat estimates. It does not pick the next room while you walk. There is no key and no locked door.
+
+Room counts are the same on all 1000 seeds. With a fresh clock they are 7, 17, 27, 37, 47, and 57 for budgets 5 through 30. The director already planned a chest in each of those, so the special dead end is that chest and no room is added. A campfire is placed at 6 rooms and up, which is all of these. A second chest is placed at 9 and up, so the 5-minute maze has one chest and the others have two.
+
+A real cave is smaller, because the overworld's 25% is already on the clock. At pace 1 those counts are 5, 12, 19, 27, 34, and 42. The 5-minute cave adds the chest, because that plan has none, and it has no campfire and no second chest. `simulate:slice` does not walk the overworld, so its times use the fresh-clock counts.
+
+Doors sit on the center tile of a linked wall: east (11, 5) unturned, south (5, 11) at 90 degrees, west (0, 5) at 180, north (5, 0) at 270. The art is the existing door tile, nearest-neighbor, no smoothing. The four corners stay wall bricks. The tiles on either side of a door stay wall bricks. Only that one center tile becomes the door.
+
+The hero arrives one tile inside the opposite door. Those four tiles are open floor in every template, so none of them were moved. Death puts the hero one tile inside the west wall, facing into the room, with 3 hearts. Only that room is reset. Other cleared rooms stay cleared, and an opened chest stays open. Drops disappear on leaving a room. Walking back into a cleared room does not bring the enemies back, and the doors stay open. Time spent backtracking stays on the active clock and is not a new beat.
+
+Wrap it up sends the next door to an empty antechamber. If it was already set in the overworld, the hero starts there. The boss, the exit, and the maiden stay a straight tail after the antechamber.
+
+Save version is 4. A dungeon save keeps the entry elapsed time and pace, the current room, the visited and cleared rooms, the opened chests, and the warden's HP, plus everything saved before. Version 3 saves, including an overworld run, are discarded. The log adds rooms_total, rooms_visited, and dead_ends_visited. rooms_visited counts maze rooms, not the boss, the exit, or the maiden.
+
+A crossing is 9 tiles at 4 tiles a second, 0.0375 minutes. The explorer pays that on every door, including the walk back from a dead end, then the walk to the antechamber, then the boss, the exit, and the maiden. First visits also pay the old room-time model.
+
+Five-minute spread, nearest rank: 10th 5.69, median 6.29, 90th 7.10. Mean 6.35. 124 of 1000 finish inside ±0.75, 876 finish above 5.75, and none finish below 4.25. The boss, the exit, and the maiden still end every run. The same-template-twice line is 218. That line is a different room with the same template, listed one after another by the depth-first walk. The thresholds are unchanged, so `simulate:slice` fails.
+
+Charging no walk back would put 268 of 1000 inside, mean 6.13. Dropping the crossing time entirely would put 604 inside, mean 5.66. The maiden cut to 0.2, on top of the walks, would put 193 inside. The warden cut to 1.35 would put 220 inside. Both cuts together would put 293 inside. Both cuts and no crossing time would put 769 inside. None of these is applied.
+
+This was not played on a phone. Walk a dungeon with branches in all four directions, hit a dead end, walk back, and check that a cleared room stays cleared. Kill the app mid-dungeon and resume. Use Wrap it up in a dungeon and in the overworld.

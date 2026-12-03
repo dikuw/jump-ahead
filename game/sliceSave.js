@@ -1,7 +1,8 @@
 // @ts-check
 
 /**
- * Saved slice run. Version 3 drops saves from the smaller single-biome grid.
+ * Saved slice run. Version 4 drops saves from before the dungeon maze,
+ * including in-progress overworld saves.
  * Plain ESM: do not import React, React Native, or Expo.
  */
 
@@ -12,7 +13,7 @@ import { MAX_HP } from './sliceHero.js';
 import { POTION_CAP } from './sliceWorld.js';
 
 /** Bump this when the saved shape changes. Older saves are discarded. */
-export const SLICE_RESUME_VERSION = 3;
+export const SLICE_RESUME_VERSION = 4;
 
 export const BUDGET_STEPS = [5, 10, 15, 20, 25, 30];
 
@@ -98,6 +99,14 @@ export function parseSliceResume(raw) {
   });
   if (!completedOk) return null;
   if (saved.roomIndex !== run.completed.length) return null;
+  if (typeof saved.mazeElapsed !== 'number' || saved.mazeElapsed < 0) return null;
+  if (typeof saved.mazePace !== 'number' || !Number.isFinite(/** @type {number} */ (saved.mazePace))) return null;
+  if (typeof saved.mazeId !== 'string' || saved.mazeId.length === 0) return null;
+  if (!idList(saved.visited) || !idList(saved.cleared) || !idList(saved.openedChests)) return null;
+  if (typeof saved.wrapPending !== 'boolean') return null;
+  if (!(saved.wardenHp === null || (typeof saved.wardenHp === 'number' && saved.wardenHp >= 0 && saved.wardenHp <= BOSS_HP))) {
+    return null;
+  }
   return saved;
 }
 
@@ -211,6 +220,13 @@ function parseOverworld(saved) {
   const spidersKilled = saved.spidersKilled == null ? [] : saved.spidersKilled;
   if (!Array.isArray(spidersKilled) || !spidersKilled.every((item) => typeof item === 'string')) return null;
   return { ...saved, bearsKilled, lizardsKilled, spidersKilled };
+}
+
+/**
+ * @param {unknown} value
+ */
+function idList(value) {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
 /**

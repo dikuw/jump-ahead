@@ -428,9 +428,9 @@ export function wardenSprite(facing, k, frame = 0) {
 }
 
 /**
- * @param {{ source: number, size: number, tint?: string }} props
+ * @param {{ source: number, size: number, tint?: string, rotate?: number }} props
  */
-export function TileImage({ source, size, tint }) {
+export function TileImage({ source, size, tint, rotate = 0 }) {
   return (
     <Image
       source={source}
@@ -442,6 +442,7 @@ export function TileImage({ source, size, tint }) {
         width: size,
         height: size,
         imageRendering: 'pixelated',
+        ...(rotate ? { transform: [{ rotate: `${rotate}deg` }] } : null),
         ...(tint && Platform.OS === 'web' ? { filter: 'brightness(0) invert(1)' } : null),
       }}
     />

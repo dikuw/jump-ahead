@@ -853,7 +853,15 @@ test('the maiden blocks the hero, and the rescue text ends the run', () => {
   assert.equal(after.world.hero.x, finished.world.hero.x);
 
   const saved = parseSliceResume({
-    version: 3,
+    version: 4,
+    mazeElapsed: 0,
+    mazePace: 1,
+    mazeId: '0,0',
+    visited: ['0,0'],
+    cleared: [],
+    openedChests: [],
+    wrapPending: false,
+    wardenHp: null,
     seed: 1,
     budget: 10,
     startedAt: '2026-01-01T00:00:00.000Z',

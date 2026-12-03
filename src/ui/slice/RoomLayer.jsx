@@ -46,12 +46,13 @@ export const RoomLayer = memo(function RoomLayer({
               const varied = USE_NEW_TILES ? floorBAt(x, y) : id === 'floor' && floorVariantAt(x, y);
               const overlay = overlayId(id, x, y, entryCol, entryRow, entrySealed, campfireFrame);
               const decorId = decorAt.get(`${x},${y}`);
+              const turn = overlay === 'doorOpen' || overlay === 'doorLocked' ? doorTurn(x, y) : 0;
               return (
                 <View key={x} style={{ width: tilePoints, height: tilePoints }}>
                   <TileImage source={varied ? variant : floor} size={tilePoints} />
                   {overlay ? (
                     <View style={{ position: 'absolute', left: 0, top: 0 }}>
-                      <TileImage source={spriteSource(overlay, scale)} size={tilePoints} />
+                      <TileImage source={spriteSource(overlay, scale)} size={tilePoints} rotate={turn} />
                     </View>
                   ) : null}
                   {decorId ? (
@@ -69,6 +70,20 @@ export const RoomLayer = memo(function RoomLayer({
     </View>
   );
 });
+
+/**
+ * East stays upright. South, west, and north are 90, 180, and 270 degrees.
+ * The door art is square, so the turn stays on the same tile.
+ * @param {number} x
+ * @param {number} y
+ */
+function doorTurn(x, y) {
+  if (x === 0) return 180;
+  if (x === COLS - 1) return 0;
+  if (y === 0) return 270;
+  if (y === ROWS - 1) return 90;
+  return 0;
+}
 
 /**
  * What sits on the floor. Walls and doors are full tiles. Pillar, chest, sign,

@@ -1,29 +1,36 @@
 // @ts-check
 
 /**
- * Roaming player against the slice beat library.
+ * Maze explorer against the slice beat library.
  * Run from the project root: npm run simulate:slice
  *
- * A room takes its typical minutes times a lognormal factor whose mean is 1
- * (sigma 0.15). Each combat room then has a 10–20% chance of a death retry
- * that adds 0.3–0.6 minutes. The boss fight uses that same factor, then a
- * geometric number of deaths at p 0.5 per attempt. Each of those deaths adds
- * 0.15–0.3 minutes. A run is flawless when that count is zero.
+ * The bot walks the maze depth-first. A room's first visit takes its typical
+ * minutes times a lognormal factor whose mean is 1 (sigma 0.15). Each combat
+ * room then has a 10–20% chance of a death retry that adds 0.3–0.6 minutes.
+ * The boss fight uses that same factor, then a geometric number of deaths at
+ * p 0.5 per attempt. Each of those deaths adds 0.15–0.3 minutes. A return to
+ * a cleared room adds only the crossing time. A run is flawless when the boss
+ * death count is zero.
+ *
+ * Crossing one room is 9 tiles at 4 tiles a second, 0.0375 minutes. The first
+ * room has no inbound crossing. Every later step, including the walk back
+ * from a dead end, pays it.
  *
  * At 5 minutes the run must finish within ±15% on at least 80% of runs,
  * always end on the boss room, then the exit room, then the maiden room,
- * and never repeat a beat that is not repeatable. A 10-minute miss is printed
- * and is not a failure.
+ * and never repeat a beat that is not repeatable. A miss at any other budget
+ * is printed and is not a failure, except the same-room-twice line.
  * This file does not change the text-game thresholds.
  */
 
-import { nextSliceBeat } from '../content/sliceBeats.js';
-import { createRunState, recordBeat } from '../engine/director.js';
+import { sliceBeatById } from '../content/sliceBeats.js';
+import { createRunState } from '../engine/director.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
+import { WALK_MINUTES, buildMaze, layoutFault } from '../game/maze.js';
 
 const RUNS = 1000;
 const SIGMA = 0.15;
-const BUDGETS = [5, 10];
+const BUDGETS = [5, 10, 15, 20, 25, 30];
 
 /**
  * @param {() => number} rng
@@ -61,27 +68,78 @@ function roomMinutes(beat, rng) {
  * @param {number} budget
  * @param {number} seed
  */
+/**
+ * @param {number} budget
+ * @param {number} seed
+ */
 function play(budget, seed) {
+  const maze = buildMaze(createRunState(budget, seed));
   const rng = mulberry32(mixSeed(seed, 'slice-roaming'));
-  let state = createRunState(budget, seed);
   /** @type {import('../content/sliceBeats.js').SliceBeat[]} */
   const played = [];
   let active = 0;
   let bossDeaths = 0;
   let flawlessBoss = false;
   let foughtBoss = false;
-  for (let guard = 0; guard < 10000; guard += 1) {
-    const beat = nextSliceBeat(state);
-    if (!beat) break;
+  /** @type {Set<string>} */
+  const seen = new Set();
+
+  /**
+   * @param {string} id
+   * @param {string | null} parentId
+   */
+  function enter(id, parentId) {
+    if (parentId) active += WALK_MINUTES;
+    if (seen.has(id)) return;
+    seen.add(id);
+    const room = maze.rooms[id];
+    const beat = sliceBeatById(room?.beatId ?? '');
+    if (!beat) throw new Error(`Missing beat for ${id}`);
     const taken = roomMinutes(beat, rng);
-    played.push(beat);
     active += taken.minutes;
+    played.push(beat);
+  }
+
+  /**
+   * @param {string} id
+   * @param {string | null} parentId
+   */
+  function walk(id, parentId) {
+    enter(id, parentId);
+    const room = maze.rooms[id];
+    /** @type {string[]} */
+    const children = [];
+    for (const otherId of Object.values(room?.links ?? {})) {
+      if (otherId === parentId || otherId === maze.bossId || otherId === maze.exitId || otherId === maze.maidenId) {
+        continue;
+      }
+      children.push(otherId);
+    }
+    children.sort((a, b) => {
+      const aChest = maze.rooms[a]?.template === 'chest' ? 1 : 0;
+      const bChest = maze.rooms[b]?.template === 'chest' ? 1 : 0;
+      return aChest - bChest || a.localeCompare(b);
+    });
+    for (const child of children) {
+      walk(child, id);
+      active += WALK_MINUTES;
+    }
+  }
+
+  walk(maze.startId, null);
+  for (let index = 1; index < maze.pathIds.length; index += 1) active += WALK_MINUTES;
+  for (const id of [maze.bossId, maze.exitId, maze.maidenId]) {
+    active += WALK_MINUTES;
+    const beat = sliceBeatById(maze.rooms[id]?.beatId ?? '');
+    if (!beat) throw new Error(`Missing tail beat ${id}`);
+    const taken = roomMinutes(beat, rng);
+    active += taken.minutes;
+    played.push(beat);
     if (beat.type === 'boss') {
       foughtBoss = true;
       bossDeaths = taken.bossDeaths;
       flawlessBoss = taken.flawless;
     }
-    state = recordBeat(state, beat, taken.minutes, 0);
   }
   return {
     played,
@@ -146,9 +204,12 @@ function simulate(budget) {
   let distinctSum = 0;
   let maxAppearances = 0;
   let backToBack = 0;
+  /** @type {number[]} */
+  const actives = [];
   for (let index = 0; index < RUNS; index += 1) {
     const seed = (budget * 100003 + index + 1) >>> 0;
     const run = play(budget, seed);
+    actives.push(run.active);
     activeSum += run.active;
     bossDeathSum += run.boss_deaths;
     if (run.flawless_boss) flawless += 1;
@@ -163,6 +224,13 @@ function simulate(budget) {
     backToBack += combat.backToBack;
     if (combat.maxAppearances > maxAppearances) maxAppearances = combat.maxAppearances;
   }
+  actives.sort((a, b) => a - b);
+  let above = 0;
+  let below = 0;
+  for (const value of actives) {
+    if (value > budget + tolerance) above += 1;
+    else if (value < budget - tolerance) below += 1;
+  }
   return {
     budget,
     runs: RUNS,
@@ -176,7 +244,77 @@ function simulate(budget) {
     meanDistinctCombat: distinctSum / RUNS,
     maxCombatAppearances: maxAppearances,
     backToBack,
+    p10: rank(actives, 10),
+    median: rank(actives, 50),
+    p90: rank(actives, 90),
+    above,
+    below,
   };
+}
+
+/**
+ * @param {number[]} sorted
+ * @param {number} p
+ */
+function rank(sorted, p) {
+  const index = Math.ceil((p / 100) * sorted.length) - 1;
+  return sorted[Math.max(0, index)] ?? 0;
+}
+
+function checkLayouts() {
+  let faults = 0;
+  for (const budget of BUDGETS) {
+    /** @type {Map<number, number>} */
+    const fresh = new Map();
+    /** @type {Map<number, number>} */
+    const after = new Map();
+    let extra = 0;
+    let added = 0;
+    let camp = 0;
+    let second = 0;
+    for (let seed = 1; seed <= RUNS; seed += 1) {
+      const maze = buildMaze(createRunState(budget, seed));
+      const fault = layoutFault(maze);
+      if (fault) {
+        faults += 1;
+        if (faults <= 5) console.log(`layout ${budget} seed ${seed}: ${fault}`);
+      }
+      fresh.set(maze.count, (fresh.get(maze.count) ?? 0) + 1);
+      if (maze.extraChest) extra += 1;
+      if (maze.added) added += 1;
+      if (maze.campfireId) camp += 1;
+      if (maze.secondChestId) second += 1;
+      const spent = createRunState(budget, seed);
+      spent.elapsedMinutes = budget * 0.25;
+      const cave = buildMaze(spent);
+      const caveFault = layoutFault(cave);
+      if (caveFault) {
+        faults += 1;
+        if (faults <= 5) console.log(`cave ${budget} seed ${seed}: ${caveFault}`);
+      }
+      after.set(cave.count, (after.get(cave.count) ?? 0) + 1);
+    }
+    /**
+     * @param {Map<number, number>} counts
+     */
+    const line = (counts) =>
+      [...counts.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([count, times]) => `${count} on ${times}`)
+        .join(', ');
+    console.log(
+      [
+        `${budget} min rooms ${line(fresh)}`,
+        `after the overworld estimate ${line(after)}`,
+        `extra chest ${extra}`,
+        `padded ${added}`,
+        `campfire ${camp}`,
+        `second chest ${second}`,
+      ].join('  '),
+    );
+  }
+  console.log(`crossing ${WALK_MINUTES} min (9 tiles at 4 tiles a second)`);
+  return faults;
 }
 
 /**
@@ -212,6 +350,8 @@ function judge(report, required) {
 function main() {
   /** @type {string[]} */
   const blockers = [];
+  const faults = checkLayouts();
+  if (faults > 0) blockers.push(`layout faults ${faults}`);
   for (const budget of BUDGETS) {
     const report = simulate(budget);
     const required = budget === 5;
@@ -221,6 +361,11 @@ function main() {
         `${report.budget} min roaming`,
         `runs ${report.runs}`,
         `mean active ${report.meanActive.toFixed(2)}`,
+        `p10 ${report.p10.toFixed(2)}`,
+        `median ${report.median.toFixed(2)}`,
+        `p90 ${report.p90.toFixed(2)}`,
+        `below ${report.below}`,
+        `above ${report.above}`,
         `within ±${report.tolerance.toFixed(2)} ${report.within}/${report.runs}`,
         `boss then exit then maiden ${report.endings}/${report.runs}`,
         `illegal repeats ${report.illegal}`,

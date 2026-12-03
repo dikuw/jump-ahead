@@ -17,6 +17,7 @@ import { normalize } from '../../../game/input.js';
 import { motePlace, moteVisible } from '../../../game/dust.js';
 import { HERO_FLASH_SECONDS } from '../../../game/heroDeath.js';
 import { MAIDEN_COL, MAIDEN_FRAME_SECONDS, MAIDEN_ROW } from '../../../game/maiden.js';
+import { buildMaze } from '../../../game/maze.js';
 import { CAMPFIRE_SECONDS, FADE_SECONDS, ROOM_FADE_SECONDS, createWorld, stepWorld } from '../../../game/sliceWorld.js';
 import { MAX_HP } from '../../../game/sliceHero.js';
 import { advance, createClock } from '../../../game/loop.js';
@@ -77,26 +78,39 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   const fieldHeight = tilePoints * ROWS;
 
   const session = useRef(
-    /** @type {{ seed: number, startedAt: string, beat: import('../../../content/sliceBeats.js').SliceBeat } | null} */ (
+    /** @type {{ seed: number, startedAt: string, beat: import('../../../content/sliceBeats.js').SliceBeat, maze: import('../../../game/maze.js').Maze, mazeId: string, entryElapsed: number, entryPace: number } | null} */ (
       null
     ),
   );
   if (!session.current) session.current = openingSession(budget, resume, handoff);
   const opened = session.current;
 
-  const [world, setWorld] = useState(() => {
-    if (handoff) {
-      return createWorld({
-        roomName: opened.beat.room,
-        tier: tierFor(opened.beat, handoff.director),
-        hp: handoff.hearts,
-        potions: handoff.potions,
-        potionsUsed: handoff.potionsUsed,
-        wrapUp: handoff.forceFinale === true,
-      });
-    }
-    return resume ? worldFromResume(resume, opened.beat) : createWorld({ roomName: opened.beat.room });
-  });
+  const [world, setWorld] = useState(() =>
+    createWorld({
+      maze: opened.maze,
+      mazeId: opened.mazeId,
+      roomName: opened.beat.room,
+      tier: opened.maze.rooms[opened.mazeId]?.tier ?? 0,
+      hp: handoff ? handoff.hearts : resume ? resume.hearts : undefined,
+      potions: handoff ? handoff.potions : resume ? resume.potions : undefined,
+      potionsUsed: handoff ? handoff.potionsUsed : resume ? resume.potionsUsed : undefined,
+      potionsFound: resume ? resume.potionsFound : undefined,
+      heartsPickedUp: resume ? resume.heartsPickedUp : undefined,
+      lootTaken: resume ? resume.lootTaken === true : false,
+      bossHp: resume ? (resume.wardenHp ?? resume.bossHp) : undefined,
+      deaths: resume ? resume.deaths : undefined,
+      bossDeaths: resume ? resume.bossDeaths : undefined,
+      bossHpAtEachDeath: resume ? resume.bossHpAtEachDeath : undefined,
+      damageTaken: resume ? resume.damageTaken : undefined,
+      wrapUp: handoff ? handoff.forceFinale === true : resume ? resume.wrapUp === true : false,
+      wrapPending: resume ? resume.wrapPending === true : false,
+      cleared: resume ? resume.cleared : undefined,
+      visited: resume ? resume.visited : undefined,
+      openedChests: resume ? resume.openedChests : undefined,
+      archivistsKilled: resume ? resume.archivistsKilled : undefined,
+      inkHitsTaken: resume ? resume.inkHitsTaken : undefined,
+    }),
+  );
   const [hurtOn, setHurtOn] = useState(false);
   const active = useActiveClock(
     handoff
@@ -161,12 +175,14 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   const tensionRef = useRef(
     resume
       ? {
+          mazeId: /** @type {string} */ (resume.mazeId ?? ''),
           roomName: /** @type {string} */ (resume.roomName),
           index: /** @type {number} */ (resume.roomIndex),
           tier: /** @type {0 | 1 | 2 | 3} */ (resume.tier),
         }
-      : { roomName: '', index: 0, tier: /** @type {0 | 1 | 2 | 3} */ (0) },
+      : { mazeId: '', roomName: '', index: 0, tier: /** @type {0 | 1 | 2 | 3} */ (0) },
   );
+  const leftRef = useRef(/** @type {Set<string>} */ (new Set(resume?.cleared ?? [])));
   const interactRef = useRef(false);
   const interactHeldRef = useRef(false);
   const dismissRef = useRef(false);
@@ -285,6 +301,15 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
           return maidenBeat ? Math.round(maidenBeat.actualMinutes * 60) : 0;
         })(),
         rescued: worldRef.current.rescued === true,
+        rooms_total: worldRef.current.maze?.count ?? 0,
+        rooms_visited: (worldRef.current.visited ?? []).filter((id) => {
+          const kind = worldRef.current.maze?.rooms[id]?.kind;
+          return kind != null && kind !== 'boss' && kind !== 'exit' && kind !== 'maiden';
+        }).length,
+        dead_ends_visited: (worldRef.current.visited ?? []).filter((id) => {
+          const room = worldRef.current.maze?.rooms[id];
+          return room?.offPath === true && room?.deadEnd === true;
+        }).length,
         slowFramePct: frames === 0 ? 0 : Math.round((slow / frames) * 1000) / 10,
         feedback: {
           feltComplete: null,
@@ -302,7 +327,27 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       const current = worldRef.current;
       if (doneRef.current) return false;
       if (current.runComplete) {
-        publish(takeBeat());
+        if (current.mazeId && leftRef.current.has(current.mazeId)) publish(snapshotRef.current());
+        else publish(takeBeat());
+        return true;
+      }
+      if (current.maze) {
+        if (current.phase !== 'roomOut' || !current.nextMazeId || current.exitLogged) return false;
+        const snap = snapshotRef.current();
+        if (current.mazeId && !leftRef.current.has(current.mazeId)) {
+          takeBeat();
+          leftRef.current.add(current.mazeId);
+        } else {
+          markRef.current = { active: snap.activeMinutes, paused: snap.pausedMinutes };
+        }
+        const next = current.maze.rooms[current.nextMazeId];
+        const beat = next ? sliceBeatById(next.beatId) : undefined;
+        if (!beat) {
+          publish(snap);
+          return true;
+        }
+        beatRef.current = beat;
+        worldRef.current = { ...current, exitLogged: true };
         return true;
       }
       if (current.phase !== 'roomOut' || current.nextRoom != null) return false;
@@ -471,8 +516,19 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   const wardenSource = boss ? wardenSprite(boss.facing ?? 'down', scale, wardenFrame) : null;
   const fire = campfireCell(world.tiles);
   const spawn = roomByName(world.roomName).spawn;
-  if (tensionRef.current.roomName !== world.roomName) {
+  const mazeRoom = world.maze && world.mazeId ? world.maze.rooms[world.mazeId] : null;
+  if (world.maze) {
+    if (tensionRef.current.mazeId !== world.mazeId) {
+      tensionRef.current = {
+        mazeId: world.mazeId ?? '',
+        roomName: world.roomName,
+        index: runRef.current.completed.length,
+        tier: /** @type {0 | 1 | 2 | 3} */ (world.tier),
+      };
+    }
+  } else if (tensionRef.current.roomName !== world.roomName) {
     tensionRef.current = {
+      mazeId: '',
       roomName: world.roomName,
       index: runRef.current.completed.length,
       tier: tierFor(beatRef.current, runRef.current),
@@ -513,12 +569,21 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       damageTaken: current.damageTaken ?? 0,
       lootTaken: current.lootTaken === true,
       wrapUp: wrapUsedRef.current || director.forceFinale === true,
+      wrapPending: current.wrapPending === true,
       startedAt: opened.startedAt,
+      mazeElapsed: opened.entryElapsed,
+      mazePace: opened.entryPace,
+      mazeId: current.mazeId,
+      visited: (current.visited ?? []).slice(),
+      cleared: (current.cleared ?? []).slice(),
+      openedChests: (current.openedChests ?? []).slice(),
+      wardenHp: current.savedBossHp ?? null,
     });
   };
+  const decorIndex = mazeRoom ? mazeRoom.decorIndex : tension.index;
   const decor = useMemo(
-    () => placeDecor(roomByName(world.roomName), opened.seed, tension.index, tension.tier),
-    [world.roomName, opened.seed, tension.index, tension.tier],
+    () => placeDecor(roomByName(world.roomName), opened.seed, decorIndex, tension.tier),
+    [world.roomName, world.mazeId, opened.seed, decorIndex, tension.tier],
   );
   decorRef.current = decor;
   const line = world.sign || world.note;
@@ -526,7 +591,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
 
   useEffect(() => {
     persistRef.current();
-  }, [world.roomName]);
+  }, [world.roomName, world.mazeId]);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -596,8 +661,8 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
             tiles={world.tiles}
             scale={scale}
             tilePoints={tilePoints}
-            entryCol={spawn.col}
-            entryRow={spawn.row}
+            entryCol={world.maze ? -1 : spawn.col}
+            entryRow={world.maze ? -1 : spawn.row}
             entrySealed={world.sealed}
             campfireFrame={fireFrame}
             decor={decor}
@@ -1051,56 +1116,62 @@ function HudButton({ label, onPress, disabled, fill, icon, count }) {
  * @param {number} budget
  * @param {Record<string, any> | null} resume
  */
-function openingSession(budget, resume, handoff) {
-  if (handoff) {
-    return {
-      seed: /** @type {number} */ (handoff.seed),
-      startedAt: /** @type {string} */ (handoff.startedAt),
-      beat: /** @type {import('../../../content/sliceBeats.js').SliceBeat} */ (handoff.opening),
-    };
-  }
-  if (resume) {
-    const beat = sliceBeatById(/** @type {string} */ (resume.beatId));
-    if (!beat) throw new Error(`Missing slice beat ${resume.beatId}`);
-    return {
-      seed: /** @type {number} */ (resume.seed),
-      startedAt: /** @type {string} */ (resume.startedAt),
-      beat,
-    };
-  }
-  const seed = Math.floor(Math.random() * 0x100000000) >>> 0;
-  const startedAt = new Date().toISOString();
-  const opening = nextSliceBeat(createRunState(budget, seed));
-  if (!opening) throw new Error('The slice library has no opening beat');
-  const beat = sliceBeatById(opening.id);
-  if (!beat) throw new Error(`Missing slice beat ${opening.id}`);
-  return { seed, startedAt, beat };
+/**
+ * @param {import('../../../game/maze.js').Maze} maze
+ * @param {string} mazeId
+ * @param {number} seed
+ * @param {string} startedAt
+ * @param {number} entryElapsed
+ * @param {number} entryPace
+ */
+function sessionFromMaze(maze, mazeId, seed, startedAt, entryElapsed, entryPace) {
+  const room = maze.rooms[mazeId];
+  const beat = room ? sliceBeatById(room.beatId) : undefined;
+  if (!beat) throw new Error(`Missing slice beat for ${mazeId}`);
+  return { seed, startedAt, beat, maze, mazeId, entryElapsed, entryPace };
 }
 
 /**
- * The room loads fresh. Hearts, potions, and the Warden's HP come from the save.
- * @param {Record<string, any>} resume
- * @param {{ room: string }} beat
+ * @param {number} budget
+ * @param {Record<string, any> | null} resume
  */
-function worldFromResume(resume, beat) {
-  return createWorld({
-    roomName: beat.room,
-    tier: resume.tier,
-    hp: resume.hearts,
-    lootTaken: resume.lootTaken === true,
-    bossHp: resume.bossHp,
-    deaths: resume.deaths,
-    bossDeaths: resume.bossDeaths,
-    bossHpAtEachDeath: resume.bossHpAtEachDeath,
-    damageTaken: resume.damageTaken,
-    wrapUp: resume.wrapUp === true,
-    potions: resume.potions,
-    potionsFound: resume.potionsFound,
-    potionsUsed: resume.potionsUsed,
-    heartsPickedUp: resume.heartsPickedUp,
-    archivistsKilled: resume.archivistsKilled,
-    inkHitsTaken: resume.inkHitsTaken,
-  });
+function openingSession(budget, resume, handoff) {
+  if (handoff) {
+    const director = /** @type {import('../../../engine/director.js').RunState} */ (handoff.director);
+    const maze = buildMaze(director);
+    const mazeId = handoff.forceFinale === true ? maze.anteId : maze.startId;
+    return sessionFromMaze(
+      maze,
+      mazeId,
+      /** @type {number} */ (handoff.seed),
+      /** @type {string} */ (handoff.startedAt),
+      director.elapsedMinutes,
+      director.paceFactor,
+    );
+  }
+  if (resume) {
+    const maze = buildMaze({
+      budgetMinutes: /** @type {number} */ (resume.budget),
+      seed: /** @type {number} */ (resume.seed),
+      elapsedMinutes: /** @type {number} */ (resume.mazeElapsed),
+      completed: [],
+      paceFactor: /** @type {number} */ (resume.mazePace),
+      forceFinale: false,
+    });
+    return sessionFromMaze(
+      maze,
+      /** @type {string} */ (resume.mazeId),
+      /** @type {number} */ (resume.seed),
+      /** @type {string} */ (resume.startedAt),
+      /** @type {number} */ (resume.mazeElapsed),
+      /** @type {number} */ (resume.mazePace),
+    );
+  }
+  const seed = Math.floor(Math.random() * 0x100000000) >>> 0;
+  const startedAt = new Date().toISOString();
+  const run = createRunState(budget, seed);
+  const maze = buildMaze(run);
+  return sessionFromMaze(maze, maze.startId, seed, startedAt, run.elapsedMinutes, run.paceFactor);
 }
 
 /**

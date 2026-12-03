@@ -3,10 +3,14 @@
 /**
  * Room flow for the slice: walk, sword, monks, the warden, hearts, doors.
  * The forward door stays locked until every enemy is dead.
- * The entry seals once the hero leaves it. There is no way back.
- * Leaving through the open door fades for 150ms, loads the next room,
- * and fades back in. Death fades longer, respawns this room at S with
- * 3 hearts, and adds one to deaths (the log). Potions already carried stay.
+ * Without a maze, the entry seals once the hero leaves it.
+ * A maze room has a door on each linked side. Those doors open together
+ * when the room is clear, and a cleared room stays cleared.
+ * Leaving through an open door fades for 150ms, loads the next room,
+ * and fades back in. Death fades longer, respawns this room one tile
+ * inside the west wall with 3 hearts, and adds one to deaths (the log).
+ * Potions already carried stay. In a maze, only the room the hero died
+ * in is reset. Other cleared rooms and opened chests stay.
  * Pickups clear on respawn and when the room ends. A death in the boss room
  * keeps the Warden's current HP. Its position, lunge, and shot start over,
  * and any shot in flight is removed. Deaths in every other room respawn
@@ -46,6 +50,7 @@ import { capDust, dustFromDeaths, makeDust, stepDust } from './dust.js';
 import { HERO_DEATH_SECONDS, HERO_FLASH_SECONDS, poseBones, spawnBones } from './heroDeath.js';
 import { decorLine } from './interact.js';
 import { MAIDEN_COL, MAIDEN_LINES, MAIDEN_ROW } from './maiden.js';
+import { ARRIVE_FACING, DOOR_AT, OPPOSITE, paintedGrid, standCell } from './maze.js';
 import { createSliceHero, MAX_HP, stepSliceHero } from './sliceHero.js';
 
 export const FADE_SECONDS = 0.35;
@@ -106,6 +111,16 @@ export const HEART_DROP_SECONDS = 8;
  *   dust: import('./dust.js').DustCloud[],
  *   bones: import('./heroDeath.js').Bone[] | null,
  *   deathTime: number,
+ *   maze: import('./maze.js').Maze | null,
+ *   mazeId: string | null,
+ *   cleared: string[],
+ *   visited: string[],
+ *   openedChests: string[],
+ *   wrapPending: boolean,
+ *   savedBossHp: number | null,
+ *   nextMazeId: string | null,
+ *   exitDir: string | null,
+ *   exitLogged: boolean,
  * }} SliceWorld
  * @typedef {{
  *   move: { x: number, y: number } | null,
@@ -129,6 +144,8 @@ const NO_DUST = /** @type {import('./dust.js').DustCloud[]} */ ([]);
 
 /** Stable empty list so a room with no pickups can keep the same world object. */
 const NO_PICKUPS = /** @type {HeartPickup[]} */ ([]);
+const NO_MONKS = /** @type {Monk[]} */ ([]);
+const NO_IDS = /** @type {string[]} */ ([]);
 
 /**
  * @param {string} name
@@ -209,6 +226,16 @@ function carry(world, loaded, phase, fade, deaths) {
     inkHitsTaken: world.inkHitsTaken ?? 0,
     nextTier: null,
     runComplete: false,
+    maze: world.maze ?? null,
+    mazeId: world.mazeId ?? null,
+    cleared: world.cleared ?? NO_IDS,
+    visited: world.visited ?? NO_IDS,
+    openedChests: world.openedChests ?? NO_IDS,
+    wrapPending: world.wrapPending === true,
+    savedBossHp: world.savedBossHp ?? null,
+    nextMazeId: null,
+    exitDir: null,
+    exitLogged: false,
   };
 }
 
@@ -233,6 +260,12 @@ function carry(world, loaded, phase, fade, deaths) {
  *   heartsPickedUp?: number,
  *   archivistsKilled?: number,
  *   inkHitsTaken?: number,
+ *   maze?: import('./maze.js').Maze | null,
+ *   mazeId?: string,
+ *   cleared?: string[],
+ *   visited?: string[],
+ *   openedChests?: string[],
+ *   wrapPending?: boolean,
  * }} [options]
  * @returns {SliceWorld}
  */
@@ -240,7 +273,9 @@ export function createWorld(options = {}) {
   const rng = options.rng ?? Math.random;
   const roomName = options.roomName ?? 'start';
   const lootTaken = options.lootTaken === true;
-  return {
+  const maze = options.maze ?? null;
+  /** @type {SliceWorld} */
+  const shell = {
     ...loadRoom(
       roomName,
       rng,
@@ -274,6 +309,107 @@ export function createWorld(options = {}) {
     inkHitsTaken: options.inkHitsTaken ?? 0,
     nextTier: null,
     runComplete: false,
+    maze,
+    mazeId: null,
+    cleared: Array.isArray(options.cleared) ? options.cleared.slice() : NO_IDS,
+    visited: Array.isArray(options.visited) ? options.visited.slice() : NO_IDS,
+    openedChests: Array.isArray(options.openedChests) ? options.openedChests.slice() : NO_IDS,
+    wrapPending: options.wrapPending === true,
+    savedBossHp: options.bossHp === undefined ? null : options.bossHp,
+    nextMazeId: null,
+    exitDir: null,
+    exitLogged: false,
+  };
+  if (!maze) return shell;
+  const explicit = typeof options.mazeId === 'string';
+  const startId = explicit ? options.mazeId : options.wrapUp ? maze.anteId : maze.startId;
+  if (options.wrapUp && startId === maze.anteId && !Array.isArray(options.cleared)) {
+    shell.cleared = [maze.anteId];
+  }
+  return enterMaze(shell, /** @type {string} */ (startId), null, { phase: 'play' });
+}
+
+/**
+ * Load one maze room. A cleared room has no enemies and open doors.
+ * Chest rooms never spawn the monk painted in the template.
+ * Respawn stands one tile inside the west wall. A door arrival stands
+ * one tile inside the opposite door.
+ * @param {SliceWorld} world
+ * @param {string} id
+ * @param {string | null} arrivalDir
+ * @param {{ phase?: Phase, deaths?: number, respawn?: boolean }} [options]
+ * @returns {SliceWorld}
+ */
+function enterMaze(world, id, arrivalDir, options = {}) {
+  const maze = world.maze;
+  if (!maze) throw new Error('No maze');
+  const room = maze.rooms[id];
+  if (!room) throw new Error(`No maze room ${id}`);
+  const template = roomByName(room.template);
+  const cleared = world.cleared ?? NO_IDS;
+  const quiet =
+    room.kind === 'start' ||
+    room.kind === 'chest' ||
+    room.kind === 'campfire' ||
+    room.kind === 'exit' ||
+    room.kind === 'maiden' ||
+    cleared.includes(id);
+  const chestOpen = (world.openedChests ?? NO_IDS).includes(id);
+  /** @type {Boss | null} */
+  let boss = null;
+  /** @type {Monk[]} */
+  let monks = NO_MONKS;
+  /** @type {Archivist[]} */
+  let archivists = NO_ARCHIVISTS;
+  if (room.kind === 'boss') {
+    const spot = template.bosses[0];
+    if (spot) {
+      boss = createBoss(spot);
+      const hp = world.savedBossHp;
+      if (boss && hp != null) boss = { ...boss, hp, alive: hp > 0 };
+    }
+  } else if (!quiet) {
+    const roles = assignEnemyRoles(template.monks, template.spawn, room.tier);
+    monks = createMonks(roles.monks);
+    archivists = roles.archivists.length === 0 ? NO_ARCHIVISTS : createArchivists(roles.archivists);
+  }
+  const doorOpen =
+    monks.every((monk) => !monk.alive) &&
+    archivists.every((archivist) => !archivist.alive) &&
+    !(boss && boss.alive);
+  const grid = paintedGrid(room.template, Object.keys(room.links));
+  const tiles = resolveTiles(
+    { ...template, grid },
+    { sealed: false, doorOpen, chestOpen },
+  );
+  const fromCave = options.respawn === true || !arrivalDir;
+  const dir = fromCave ? 'west' : arrivalDir;
+  const spot = standCell(room.template, dir);
+  const facing = /** @type {import('./sliceHero.js').Facing} */ (
+    fromCave ? 'right' : ARRIVE_FACING[/** @type {'north'} */ (dir)] ?? 'down'
+  );
+  const hp = options.respawn ? RESPAWN_HP : world.hero.hp;
+  const visited = world.visited ?? NO_IDS;
+  const loaded = {
+    roomName: room.template,
+    rng: world.rng,
+    hero: { ...createSliceHero(spot, hp), facing },
+    monks,
+    archivists,
+    boss,
+    shot: null,
+    inks: NO_INKS,
+    tier: room.tier,
+    sealed: false,
+    tiles,
+    sign: null,
+    campfireHold: 0,
+  };
+  return {
+    ...carry(world, loaded, options.phase ?? 'play', 0, options.deaths ?? world.deaths ?? 0),
+    mazeId: id,
+    visited: visited.includes(id) ? visited : [...visited, id],
+    cleared,
   };
 }
 
@@ -317,6 +453,18 @@ function stepFade(world, dtSeconds) {
             bossHpAtEachDeath: [...(aged.bossHpAtEachDeath ?? []), boss.hp],
           }
         : aged;
+    if (died.maze && died.mazeId) {
+      const cleared = (died.cleared ?? NO_IDS).filter((roomId) => roomId !== died.mazeId);
+      const savedBossHp = boss ? boss.hp : died.savedBossHp ?? null;
+      return {
+        world: enterMaze({ ...died, cleared, savedBossHp }, died.mazeId, null, {
+          respawn: true,
+          phase: 'fadeIn',
+          deaths: aged.deaths + 1,
+        }),
+        events: [],
+      };
+    }
     return {
       world: carry(
         died,
@@ -329,6 +477,16 @@ function stepFade(world, dtSeconds) {
     };
   }
   if (aged.phase === 'roomOut') {
+    if (aged.maze) {
+      if (!aged.nextMazeId) {
+        return { world: { ...aged, fade: Math.min(fade, limit) }, events: [] };
+      }
+      const arrival = aged.exitDir ? (OPPOSITE[aged.exitDir] ?? null) : null;
+      return {
+        world: enterMaze(aged, aged.nextMazeId, arrival, { phase: 'roomIn', deaths: aged.deaths }),
+        events: [],
+      };
+    }
     if (!aged.nextRoom) {
       return { world: { ...aged, fade: Math.min(fade, limit) }, events: [] };
     }
@@ -458,10 +616,11 @@ function facedCell(hero) {
  * @param {Monk[]} monks
  * @param {Boss | null} boss
  * @param {Archivist[]} archivists
- * @returns {{ sealed: boolean, tiles: string[][], entering: boolean, runComplete: boolean, opened: boolean } | null}
+ * @returns {{ sealed: boolean, tiles: string[][], entering: boolean, runComplete: boolean, opened: boolean, exitDir: string | null } | null}
  */
 function applyRoom(world, hero, monks, boss, archivists) {
   if (!world.roomName) return null;
+  if (world.maze && world.mazeId) return applyMazeDoors(world, hero, monks, boss, archivists);
   const template = roomByName(world.roomName);
   const sealed = world.sealed || !overlapsCell(hero, template.spawn);
   const doorOpen =
@@ -478,7 +637,65 @@ function applyRoom(world, hero, monks, boss, archivists) {
       ? world.tiles
       : resolveTiles(template, { sealed, doorOpen, chestOpen });
   const onDoor = hasDoor && doorOpen && hero.hp > 0 && overlapsCell(hero, template.door);
-  return { sealed, tiles, entering: onDoor, runComplete: false, opened: hasDoor && doorOpen && !wasOpen };
+  return { sealed, tiles, entering: onDoor, runComplete: false, opened: hasDoor && doorOpen && !wasOpen, exitDir: null };
+}
+
+/**
+ * Every linked side uses the same open flag, so the door sound plays once.
+ * @param {SliceWorld} world
+ * @param {SliceHero} hero
+ * @param {Monk[]} monks
+ * @param {Boss | null} boss
+ * @param {Archivist[]} archivists
+ * @returns {{ sealed: boolean, tiles: string[][], entering: boolean, runComplete: boolean, opened: boolean, exitDir: string | null }}
+ */
+function applyMazeDoors(world, hero, monks, boss, archivists) {
+  const maze = world.maze;
+  const room = maze && world.mazeId ? maze.rooms[world.mazeId] : null;
+  if (!maze || !room) {
+    return { sealed: false, tiles: world.tiles, entering: false, runComplete: false, opened: false, exitDir: null };
+  }
+  const template = roomByName(room.template);
+  const doorOpen =
+    monks.every((monk) => !monk.alive) &&
+    archivists.every((archivist) => !archivist.alive) &&
+    !(boss && boss.alive);
+  const dirs = Object.keys(room.links);
+  let wasOpen = false;
+  for (const dir of dirs) {
+    const cell = DOOR_AT[dir];
+    if (cell && world.tiles?.[cell.row]?.[cell.col] === 'doorOpen') wasOpen = true;
+  }
+  const chestOpen = (world.openedChests ?? NO_IDS).includes(room.id) && template.chests.length > 0;
+  const chestCell = template.chests[0];
+  const chestWasOpen = !!chestCell && world.tiles?.[chestCell.row]?.[chestCell.col] === 'chestOpen';
+  const doorMatches = dirs.length === 0 || doorOpen === wasOpen;
+  const tiles =
+    doorMatches && chestOpen === chestWasOpen
+      ? world.tiles
+      : resolveTiles(
+          { ...template, grid: paintedGrid(room.template, dirs) },
+          { sealed: false, doorOpen, chestOpen },
+        );
+  /** @type {string | null} */
+  let exitDir = null;
+  if (doorOpen && hero.hp > 0) {
+    for (const dir of dirs) {
+      const cell = DOOR_AT[dir];
+      if (cell && overlapsCell(hero, cell)) {
+        exitDir = dir;
+        break;
+      }
+    }
+  }
+  return {
+    sealed: false,
+    tiles,
+    entering: exitDir != null,
+    runComplete: false,
+    opened: dirs.length > 0 && doorOpen && !wasOpen,
+    exitDir,
+  };
 }
 
 /**
@@ -487,21 +704,24 @@ function applyRoom(world, hero, monks, boss, archivists) {
  * @param {boolean} interactEdge
  * @param {boolean} held
  * @param {number} dtSeconds
- * @returns {{ hero: SliceHero, lootTaken: boolean, sign: string | null, campfireHold: number, potions: number, potionsFound: number }}
+ * @returns {{ hero: SliceHero, lootTaken: boolean, openedChests: string[], sign: string | null, campfireHold: number, potions: number, potionsFound: number }}
  */
 function interact(world, hero, interactEdge, held, dtSeconds) {
   let lootTaken = world.lootTaken;
+  let openedChests = world.openedChests ?? NO_IDS;
   let potions = world.potions ?? 0;
   let potionsFound = world.potionsFound ?? 0;
   let sign = world.sign;
   let campfireHold = world.campfireHold;
-  if (!world.roomName) return { hero, lootTaken, sign, campfireHold, potions, potionsFound };
+  if (!world.roomName) return { hero, lootTaken, openedChests, sign, campfireHold, potions, potionsFound };
   const template = roomByName(world.roomName);
   const cell = facedCell(hero);
   const id = template.grid[cell.row]?.[cell.col];
   if (interactEdge && !sign) {
-    if (id === 'chest' && !lootTaken) {
+    const already = world.maze && world.mazeId ? openedChests.includes(world.mazeId) : lootTaken;
+    if (id === 'chest' && !already) {
       lootTaken = true;
+      if (world.maze && world.mazeId) openedChests = [...openedChests, world.mazeId];
       if (potions < POTION_CAP) {
         potions += 1;
         potionsFound += 1;
@@ -522,7 +742,7 @@ function interact(world, hero, interactEdge, held, dtSeconds) {
   } else if (campfireHold !== 0) {
     campfireHold = 0;
   }
-  return { hero, lootTaken, sign, campfireHold, potions, potionsFound };
+  return { hero, lootTaken, openedChests, sign, campfireHold, potions, potionsFound };
 }
 
 /**
@@ -793,6 +1013,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
   potions = used.potions;
   const potionsFound = used.potionsFound;
   const lootTaken = used.lootTaken;
+  const openedChests = used.openedChests;
   if (potions > potionsBeforeChest) events.push({ type: 'potion_pickup' });
   let spoken = speakMaiden(world, hero, input, used.sign);
   if (
@@ -813,7 +1034,8 @@ function stepPlay(world, input, dtSeconds, tiles) {
   const note = openedNote ?? null;
   const campfireHold = used.campfireHold;
   const wrapUp = world.wrapUp || input.wrap === true;
-  const room = applyRoom({ ...world, lootTaken }, hero, monks, boss, archivists);
+  const wrapPending = world.wrapPending === true || (wrapUp && !world.wrapUp);
+  const room = applyRoom({ ...world, lootTaken, openedChests }, hero, monks, boss, archivists);
   if (room?.opened) events.push({ type: 'door_open' });
   const carried = {
     potions,
@@ -839,6 +1061,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
         sealed: room ? room.sealed : world.sealed,
         tiles: room ? room.tiles : world.tiles,
         lootTaken,
+        openedChests,
         ...carried,
         pickups: NO_PICKUPS,
         sign: null,
@@ -846,6 +1069,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
         rescued: true,
         campfireHold,
         wrapUp,
+        wrapPending,
         runComplete: true,
         damageTaken: damageAfter(world, events),
       },
@@ -853,6 +1077,20 @@ function stepPlay(world, input, dtSeconds, tiles) {
     };
   }
   if (room?.entering) {
+    let nextMazeId = world.nextMazeId;
+    let pending = wrapPending;
+    let cleared = world.cleared ?? NO_IDS;
+    const savedBossHp = boss ? boss.hp : world.savedBossHp ?? null;
+    if (world.maze && world.mazeId && room.exitDir) {
+      const leaving = world.maze.rooms[world.mazeId];
+      nextMazeId = leaving?.links[room.exitDir] ?? null;
+      if (!cleared.includes(world.mazeId)) cleared = [...cleared, world.mazeId];
+      if (pending) {
+        nextMazeId = world.maze.anteId;
+        pending = false;
+        if (!cleared.includes(world.maze.anteId)) cleared = [...cleared, world.maze.anteId];
+      }
+    }
     return {
       world: {
         ...world,
@@ -869,6 +1107,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
         sealed: room.sealed,
         tiles: room.tiles,
         lootTaken,
+        openedChests,
         ...carried,
         pickups: NO_PICKUPS,
         sign: null,
@@ -877,6 +1116,12 @@ function stepPlay(world, input, dtSeconds, tiles) {
         rescued: false,
         campfireHold: 0,
         wrapUp,
+        wrapPending: pending,
+        cleared,
+        savedBossHp,
+        nextMazeId,
+        exitDir: room.exitDir,
+        exitLogged: false,
         phase: 'roomOut',
         fade: 0,
         damageTaken: damageAfter(world, events),
@@ -912,7 +1157,9 @@ function stepPlay(world, input, dtSeconds, tiles) {
     maidenLine === (world.maidenLine ?? null) &&
     rescued === (world.rescued === true) &&
     campfireHold === world.campfireHold &&
-    wrapUp === world.wrapUp
+    wrapUp === world.wrapUp &&
+    wrapPending === (world.wrapPending === true) &&
+    openedChests === (world.openedChests ?? NO_IDS)
   ) {
     return { world, events };
   }
@@ -932,6 +1179,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
       sealed,
       tiles: nextTiles,
       lootTaken,
+      openedChests,
       ...carried,
       sign,
       note,
@@ -939,6 +1187,7 @@ function stepPlay(world, input, dtSeconds, tiles) {
       rescued,
       campfireHold,
       wrapUp,
+      wrapPending,
       damageTaken: damageAfter(world, events),
     },
     events,
@@ -968,6 +1217,7 @@ function finish(world, hero, monks, boss, shot, input, phase, events) {
     campfireHold: 0,
     damageTaken: damageAfter(world, events),
     wrapUp: world.wrapUp || input.wrap === true,
+    wrapPending: world.wrapPending === true || ((world.wrapUp || input.wrap === true) && !world.wrapUp),
     phase,
     fade: 0,
     deathTime: 0,
