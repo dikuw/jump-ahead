@@ -18,6 +18,16 @@ import { motePlace, moteVisible } from '../../../game/dust.js';
 import { HERO_FLASH_SECONDS } from '../../../game/heroDeath.js';
 import { MAIDEN_COL, MAIDEN_FRAME_SECONDS, MAIDEN_ROW } from '../../../game/maiden.js';
 import { buildMaze } from '../../../game/maze.js';
+import {
+  MAP_PANEL,
+  MAP_PANEL_EDGE,
+  MAP_TAP_MARGIN,
+  buildMinimap,
+  enlargedScale,
+  releasedInputs,
+  spritePointFor,
+  toggleMinimap,
+} from '../../../game/minimap.js';
 import { CAMPFIRE_SECONDS, FADE_SECONDS, ROOM_FADE_SECONDS, createWorld, stepWorld } from '../../../game/sliceWorld.js';
 import { MAX_HP } from '../../../game/sliceHero.js';
 import { advance, createClock } from '../../../game/loop.js';
@@ -71,7 +81,7 @@ const SWORD_TURN = {
  * }} props
  */
 export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff = null }) {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const pixelRatio = PixelRatio.get();
   const scale = playfieldScale(Math.round(width * pixelRatio));
   const tilePoints = (TILE * scale) / pixelRatio;
@@ -120,6 +130,10 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   const [hurtOn, setHurtOn] = useState(false);
   const [mapGap, setMapGap] = useState(/** @type {{ x: number, y: number, width: number, height: number } | null} */ (null));
   const mapGapRef = useRef(/** @type {{ x: number, y: number, width: number, height: number } | null} */ (null));
+  const mapEnlargedRef = useRef(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const collapseMapRef = useRef(/** @type {(pauseAfter: boolean) => void} */ (() => {}));
+  const mapSprite = spritePointFor(width, pixelRatio);
   const active = useActiveClock(
     handoff
       ? {
@@ -212,7 +226,22 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   }));
 
   const setMove = useCallback((vector) => {
+    if (mapEnlargedRef.current) {
+      moveRef.current = { x: 0, y: 0 };
+      return;
+    }
     moveRef.current = vector;
+  }, []);
+
+  const dropHeldInputs = useCallback(() => {
+    const dropped = releasedInputs();
+    moveRef.current = dropped.move;
+    attackRef.current = dropped.attack;
+    interactRef.current = dropped.interact;
+    interactHeldRef.current = dropped.interactHeld;
+    potionRef.current = dropped.usePotion;
+    dismissRef.current = dropped.dismiss;
+    orderRef.current = [];
   }, []);
 
   const setSlicePaused = useCallback(
@@ -223,6 +252,38 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
     },
     [active.setPaused],
   );
+
+  const openMap = useCallback(() => {
+    const current = worldRef.current;
+    const model = buildMinimap(current.maze, current.mazeId, current.visited ?? [], width, mapSprite);
+    const fit = model.hidden ? 0 : enlargedScale(model.width, model.height, mapSprite, width, height);
+    const decision = toggleMinimap({
+      shown: !model.hidden && fit >= 1,
+      enlarged: false,
+      paused: pausedRef.current,
+      inventory: false,
+      text: Boolean(current.sign || current.note),
+      ended: current.runComplete === true || doneRef.current,
+    });
+    if (!decision.accepted) return;
+    dropHeldInputs();
+    mapEnlargedRef.current = true;
+    setMapOpen(true);
+    setSoundPaused(true);
+    active.setMapHeld(true);
+  }, [active.setMapHeld, dropHeldInputs, height, mapSprite, width]);
+
+  collapseMapRef.current = (pauseAfter) => {
+    const wasOpen = mapEnlargedRef.current;
+    if (wasOpen) {
+      dropHeldInputs();
+      mapEnlargedRef.current = false;
+      setMapOpen(false);
+      active.setMapHeld(false);
+    }
+    if (pauseAfter) setSlicePaused(true);
+    else if (wasOpen) setSoundPaused(pausedRef.current);
+  };
 
   useEffect(() => {
     if (resume) setSlicePaused(true);
@@ -242,7 +303,10 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
     const subscription = AppState.addEventListener('change', (next) => {
       appActiveRef.current = next !== 'background';
       soundAppState(next);
-      if (next !== 'active') persistRef.current();
+      if (next !== 'active') {
+        if (mapEnlargedRef.current) collapseMapRef.current(true);
+        persistRef.current();
+      }
     });
     return () => subscription.remove();
   }, []);
@@ -381,7 +445,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
 
     const tick = (now) => {
       holdClockRef.current(worldRef.current.note != null && worldRef.current.phase === 'play');
-      const frozen = pausedRef.current || !appActiveRef.current || doneRef.current;
+      const frozen = pausedRef.current || mapEnlargedRef.current || !appActiveRef.current || doneRef.current;
       if (frozen) {
         clock.last = now;
         clock.acc = 0;
@@ -495,6 +559,11 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       setMove(normalize(x, y));
     };
     const down = (event) => {
+      if (mapEnlargedRef.current) {
+        orderRef.current = [];
+        setMove({ x: 0, y: 0 });
+        return;
+      }
       const dir = KEY_TO_DIR[event.key];
       if (dir) {
         event.preventDefault();
@@ -510,6 +579,10 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       }
     };
     const up = (event) => {
+      if (mapEnlargedRef.current) {
+        interactHeldRef.current = false;
+        return;
+      }
       if (event.key === 'b' || event.key === 'B') interactHeldRef.current = false;
       const dir = KEY_TO_DIR[event.key];
       if (!dir) return;
@@ -611,6 +684,11 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   );
   decorRef.current = decor;
   const line = world.sign || world.note;
+  const mapModel = buildMinimap(world.maze, world.mazeId, world.visited ?? [], width, mapSprite);
+  const pauseMenu = active.paused && world.phase !== 'dying' && !world.runComplete;
+  const mapInteractive = !mapModel.hidden && !mapOpen && !pauseMenu && !line && !world.runComplete;
+  const mapMagnify =
+    mapOpen && !mapModel.hidden ? enlargedScale(mapModel.width, mapModel.height, mapSprite, width, height) : 1;
   const torchLeft = budget > 0 ? Math.max(0, (budget - active.activeMinutes) / budget) : 0;
 
   useEffect(() => {
@@ -986,6 +1064,21 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
               </Text>
             </View>
           ) : null}
+          {mapOpen ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                width: fieldWidth,
+                height: fieldHeight,
+                backgroundColor: MAP_PANEL,
+                borderWidth: Math.round(mapSprite * pixelRatio) / pixelRatio,
+                borderColor: MAP_PANEL_EDGE,
+              }}
+            />
+          ) : null}
         </View>
       </View>
       <View
@@ -1008,14 +1101,21 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       />
       <View style={{ alignItems: 'center', gap: 6, paddingBottom: 4, width: '100%' }}>
         <SliceControls
+          suspended={mapOpen}
           onMove={setMove}
           onAttack={() => {
+            if (mapEnlargedRef.current) return;
             attackRef.current = true;
           }}
           onInteract={() => {
+            if (mapEnlargedRef.current) return;
             interactRef.current = true;
           }}
           onInteractHeld={(held) => {
+            if (mapEnlargedRef.current) {
+              interactHeldRef.current = false;
+              return;
+            }
             interactHeldRef.current = held;
           }}
         />
@@ -1027,6 +1127,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
             icon={(world.potions ?? 0) > 0 ? spriteSource('loot', scale) : undefined}
             count={(world.potions ?? 0) > 0 ? world.potions : undefined}
             onPress={() => {
+              if (mapEnlargedRef.current) return;
               potionRef.current = true;
             }}
           />
@@ -1034,7 +1135,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
             label="Wrap it up"
             fill
             onPress={() => {
-              if (wrapUsedRef.current) return;
+              if (mapEnlargedRef.current || wrapUsedRef.current) return;
               wrapUsedRef.current = true;
               runRef.current = { ...runRef.current, forceFinale: true };
               const current = worldRef.current;
@@ -1050,7 +1151,14 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
               setWorld(worldRef.current);
             }}
           />
-          <HudButton label="Pause" fill onPress={() => setSlicePaused(true)} />
+          <HudButton
+            label="Pause"
+            fill
+            onPress={() => {
+              if (mapEnlargedRef.current) return;
+              setSlicePaused(true);
+            }}
+          />
         </View>
       </View>
       {line ? (
@@ -1069,9 +1177,9 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
           <HudButton label="Quit" onPress={onQuit} />
         </View>
       ) : null}
-      {mapGap && world.maze ? (
+      {mapGap && world.maze && !mapOpen ? (
         <View
-          pointerEvents="none"
+          pointerEvents={mapInteractive ? 'box-none' : 'none'}
           style={{
             position: 'absolute',
             left: mapGap.x,
@@ -1081,16 +1189,50 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
             alignItems: 'center',
             justifyContent: 'center',
           }}>
+          {mapInteractive ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Map"
+              onPress={openMap}
+              style={{ padding: MAP_TAP_MARGIN * mapSprite }}>
+              <Minimap
+                maze={world.maze}
+                mazeId={world.mazeId}
+                visited={world.visited ?? []}
+                screenWidth={width}
+                pixelRatio={pixelRatio}
+              />
+            </Pressable>
+          ) : (
+            <Minimap
+              maze={world.maze}
+              mazeId={world.mazeId}
+              visited={world.visited ?? []}
+              screenWidth={width}
+              pixelRatio={pixelRatio}
+            />
+          )}
+        </View>
+      ) : null}
+    </SafeAreaView>
+    {mapOpen && mapMagnify >= 1 ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Close map"
+        onPress={() => collapseMapRef.current(false)}
+        style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
+        <View pointerEvents="none" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
           <Minimap
             maze={world.maze}
             mazeId={world.mazeId}
             visited={world.visited ?? []}
             screenWidth={width}
             pixelRatio={pixelRatio}
+            magnify={mapMagnify}
           />
         </View>
-      ) : null}
-    </SafeAreaView>
+      </Pressable>
+    ) : null}
     </GestureHandlerRootView>
   );
 }

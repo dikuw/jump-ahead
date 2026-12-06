@@ -19,6 +19,19 @@ export function createClock(now) {
 }
 
 /**
+ * Drop a stretch of wall time that was frozen without being a pause.
+ * Active time is unchanged, so the gap does not become paused minutes.
+ * @param {ClockState} clock
+ * @param {number} gapMs
+ * @returns {ClockState}
+ */
+export function omitWallGap(clock, gapMs) {
+  const gap = Math.max(0, gapMs);
+  if (gap === 0) return clock;
+  return { ...clock, wallStart: clock.wallStart + gap };
+}
+
+/**
  * @param {ClockState} clock
  * @param {number} now
  * @param {boolean} running

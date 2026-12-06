@@ -15,13 +15,15 @@ import {
  *   visited: readonly string[],
  *   screenWidth: number,
  *   pixelRatio: number,
+ *   magnify?: number,
  * }} props
  */
-export function Minimap({ maze, mazeId, visited, screenWidth, pixelRatio }) {
+export function Minimap({ maze, mazeId, visited, screenWidth, pixelRatio, magnify = 1 }) {
   const spritePoint = spritePointFor(screenWidth, pixelRatio);
+  const drawPoint = spritePoint * magnify;
   const model = buildMinimap(maze, mazeId, visited, screenWidth, spritePoint);
   if (model.hidden) return null;
-  const snap = (spritePx) => Math.round(spritePx * spritePoint * pixelRatio) / pixelRatio;
+  const snap = (spritePx) => Math.round(spritePx * drawPoint * pixelRatio) / pixelRatio;
   const cell = snap(model.cell);
   return (
     <View pointerEvents="none" style={{ width: snap(model.width), height: snap(model.height) }}>
@@ -50,7 +52,7 @@ export function Minimap({ maze, mazeId, visited, screenWidth, pixelRatio }) {
             width: cell,
             height: cell,
             backgroundColor: room.fill ?? 'transparent',
-            borderWidth: room.outline ? spritePoint : 0,
+            borderWidth: room.outline ? drawPoint : 0,
             borderColor: MAP_KNOWN,
           }}
         />

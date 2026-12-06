@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { DEV_TIME_SCALE } from '../../content/config.js';
-import { createClock, readClock, setClockRunning } from './clock.js';
+import { createClock, omitWallGap, readClock, setClockRunning } from './clock.js';
 
 /**
  * @typedef {{ paused?: boolean, activeMinutes: number, pausedMinutes: number }} ClockSeed
@@ -18,7 +18,9 @@ export function useActiveClock(initial = null) {
   const [paused, setPausedState] = useState(initial?.paused === true);
   const [now, setNow] = useState(() => Date.now());
   const pausedRef = useRef(initial?.paused === true);
-  const heldRef = useRef(false);
+  const noteHeldRef = useRef(false);
+  const mapHeldRef = useRef(false);
+  const mapHeldAt = useRef(/** @type {number | null} */ (null));
   const appActiveRef = useRef(AppState.currentState === 'active');
   const clockRef = useRef(
     initial
@@ -30,7 +32,7 @@ export function useActiveClock(initial = null) {
     clockRef.current = setClockRunning(
       clockRef.current,
       at,
-      !userPaused && !heldRef.current && appActive,
+      !userPaused && !noteHeldRef.current && !mapHeldRef.current && appActive,
     );
     setNow(at);
   }, []);
@@ -60,9 +62,29 @@ export function useActiveClock(initial = null) {
 
   const setHeld = useCallback(
     (value) => {
-      if (heldRef.current === value) return;
-      heldRef.current = value;
+      if (noteHeldRef.current === value) return;
+      noteHeldRef.current = value;
       apply(pausedRef.current, appActiveRef.current, Date.now());
+    },
+    [apply],
+  );
+
+  const setMapHeld = useCallback(
+    (value) => {
+      const at = Date.now();
+      if (value) {
+        if (mapHeldRef.current) return;
+        mapHeldRef.current = true;
+        mapHeldAt.current = at;
+        apply(pausedRef.current, appActiveRef.current, at);
+        return;
+      }
+      if (!mapHeldRef.current) return;
+      const started = mapHeldAt.current ?? at;
+      mapHeldRef.current = false;
+      mapHeldAt.current = null;
+      clockRef.current = omitWallGap(clockRef.current, Math.max(0, at - started));
+      apply(pausedRef.current, appActiveRef.current, at);
     },
     [apply],
   );
@@ -70,7 +92,9 @@ export function useActiveClock(initial = null) {
   const reset = useCallback(() => {
     const at = Date.now();
     pausedRef.current = false;
-    heldRef.current = false;
+    noteHeldRef.current = false;
+    mapHeldRef.current = false;
+    mapHeldAt.current = null;
     setPausedState(false);
     clockRef.current = setClockRunning(createClock(at), at, appActiveRef.current);
     setNow(at);
@@ -86,6 +110,7 @@ export function useActiveClock(initial = null) {
     paused,
     setPaused,
     setHeld,
+    setMapHeld,
     reset,
     snapshot,
   };

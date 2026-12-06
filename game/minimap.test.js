@@ -9,13 +9,22 @@ import { playfieldScale } from './constants.js';
 import { buildMaze } from './maze.js';
 import {
   MAP_CELL,
+  MAP_ENLARGED_HEIGHT,
+  MAP_ENLARGED_WIDTH,
   MAP_GOLD,
+  MAP_TAP_MARGIN,
   MAP_VISITED,
   MAP_WIDTH_FRACTION,
   buildMinimap,
+  controlIgnored,
+  enlargedScale,
+  releasedInputs,
+  sliceFrozen,
   spritePointFor,
+  toggleMinimap,
 } from './minimap.js';
-import { createWorld } from './sliceWorld.js';
+import { createWorld, stepWorld } from './sliceWorld.js';
+import { createClock, omitWallGap, readClock, setClockRunning } from '../src/ui/clock.js';
 
 const SCREEN = 393;
 const PIXEL_RATIO = 3;
@@ -130,4 +139,121 @@ test('resume restores the map from the visited set, and the largest map fits', (
       assert.ok(caveMap.width * SPRITE <= limit);
     }
   }
+});
+
+test('tapping the map toggles it, and a blocked tap does nothing', () => {
+  const open = { shown: true, enlarged: false, paused: false, inventory: false, text: false, ended: false };
+  const enlarged = toggleMinimap(open);
+  assert.equal(enlarged.accepted, true);
+  assert.equal(enlarged.enlarged, true);
+  const collapsed = toggleMinimap({ ...open, enlarged: true });
+  assert.equal(collapsed.accepted, true);
+  assert.equal(collapsed.enlarged, false);
+  assert.equal(sliceFrozen({ paused: false, enlarged: true, appActive: true, done: false }), true);
+  assert.equal(sliceFrozen({ paused: false, enlarged: false, appActive: true, done: false }), false);
+  for (const block of ['paused', 'inventory', 'text', 'ended']) {
+    const stayed = toggleMinimap({ ...open, [block]: true });
+    assert.equal(stayed.accepted, false);
+    assert.equal(stayed.enlarged, false);
+  }
+  assert.equal(toggleMinimap({ ...open, shown: false }).accepted, false);
+  assert.equal(MAP_TAP_MARGIN, MAP_CELL / 2);
+});
+
+test('the enlarged map is not tappable outside a maze room', () => {
+  const maze = buildMaze(createRunState(10, 6));
+  const rooms = [maze.bossId, maze.exitId, maze.maidenId];
+  for (const id of rooms) {
+    const model = buildMinimap(maze, id, [maze.anteId, id], SCREEN, SPRITE);
+    assert.equal(model.hidden, true);
+    const tap = toggleMinimap({
+      shown: !model.hidden,
+      enlarged: false,
+      paused: false,
+      inventory: false,
+      text: false,
+      ended: false,
+    });
+    assert.equal(tap.accepted, false);
+  }
+  const overworld = buildMinimap(null, null, [], SCREEN, SPRITE);
+  assert.equal(overworld.hidden, true);
+  assert.equal(
+    toggleMinimap({
+      shown: false,
+      enlarged: false,
+      paused: false,
+      inventory: false,
+      text: false,
+      ended: false,
+    }).accepted,
+    false,
+  );
+});
+
+test('the enlarged scale is the largest integer inside 90% by 70%', () => {
+  const width = 19;
+  const height = 54;
+  const screenW = 393;
+  const screenH = 852;
+  const scale = enlargedScale(width, height, SPRITE, screenW, screenH);
+  const fits = (value) =>
+    width * SPRITE * value <= screenW * MAP_ENLARGED_WIDTH &&
+    height * SPRITE * value <= screenH * MAP_ENLARGED_HEIGHT;
+  assert.equal(fits(scale), true);
+  assert.equal(fits(scale + 1), false);
+  assert.ok(scale >= 1);
+  const wide = enlargedScale(40, 4, 2, 200, 800);
+  assert.equal(wide * 40 * 2 <= 200 * MAP_ENLARGED_WIDTH, true);
+  assert.equal((wide + 1) * 40 * 2 <= 200 * MAP_ENLARGED_WIDTH, false);
+});
+
+test('an enlarged map freezes the world and the active clock, and the time is not a pause', () => {
+  const maze = buildMaze(createRunState(10, 4));
+  const world = createWorld({ maze, hp: 5 });
+  const gate = { paused: false, enlarged: true, appActive: true, done: false };
+  assert.equal(sliceFrozen(gate), true);
+  const held = world.hero.x;
+  assert.equal(held, world.hero.x);
+  const dirs = [
+    { x: 1, y: 0 },
+    { x: -1, y: 0 },
+    { x: 0, y: 1 },
+    { x: 0, y: -1 },
+  ];
+  let moved = false;
+  for (const move of dirs) {
+    const next = stepWorld(
+      world,
+      { move, attack: false, interact: false, interactHeld: false, dismiss: false, usePotion: false, decor: [] },
+      0.25,
+    ).world;
+    if (next.hero.x !== world.hero.x || next.hero.y !== world.hero.y) moved = true;
+  }
+  assert.equal(moved, true);
+  assert.equal(sliceFrozen({ ...gate, enlarged: false }), false);
+
+  for (const control of ['stick', 'attack', 'interact', 'pause', 'inventory', 'wrap']) {
+    assert.equal(controlIgnored(true, control), true);
+    assert.equal(controlIgnored(false, control), false);
+  }
+  const dropped = releasedInputs();
+  assert.deepEqual(dropped.move, { x: 0, y: 0 });
+  assert.equal(dropped.attack, false);
+  assert.equal(dropped.interact, false);
+  assert.equal(dropped.interactHeld, false);
+
+  let clock = createClock(0);
+  const before = readClock(clock, 60_000, 1);
+  clock = setClockRunning(clock, 60_000, false);
+  const during = readClock(clock, 90_000, 1);
+  assert.equal(during.activeMinutes, before.activeMinutes);
+  clock = omitWallGap(clock, 30_000);
+  clock = setClockRunning(clock, 90_000, true);
+  const after = readClock(clock, 90_000, 1);
+  assert.equal(after.activeMinutes, before.activeMinutes);
+  assert.ok(Math.abs(after.pausedMinutes) < 1e-9);
+  const resumed = readClock(clock, 150_000, 1);
+  assert.ok(Math.abs(resumed.activeMinutes - before.activeMinutes - 1) < 1e-9);
+  assert.ok(Math.abs(resumed.pausedMinutes) < 1e-9);
 });

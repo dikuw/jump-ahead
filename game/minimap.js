@@ -18,6 +18,16 @@ export const MAP_VISITED = 'rgb(104,94,132)';
 export const MAP_KNOWN = 'rgb(78,70,104)';
 export const MAP_LINK = 'rgb(104,94,132)';
 
+/** Half a cell, in sprite pixels. The small map's touch area grows by this on every side. */
+export const MAP_TAP_MARGIN = MAP_CELL / 2;
+
+export const MAP_ENLARGED_WIDTH = 0.9;
+export const MAP_ENLARGED_HEIGHT = 0.7;
+export const MAP_PANEL = 'rgb(36,32,46)';
+export const MAP_PANEL_EDGE = 'rgb(104,94,132)';
+
+const MAP_BLOCKED_CONTROLS = ['stick', 'attack', 'interact', 'pause', 'inventory', 'wrap'];
+
 /**
  * @typedef {{
  *   id: string,
@@ -53,6 +63,77 @@ export const MAP_LINK = 'rgb(104,94,132)';
 export function spritePointFor(screenWidthPoints, pixelRatio) {
   const scale = playfieldScale(Math.round(screenWidthPoints * pixelRatio));
   return scale / pixelRatio;
+}
+
+/**
+ * Largest whole-number multiple of the game's sprite pixel that keeps the map
+ * inside 90% of the screen width and 70% of the screen height.
+ * Returns 0 when even 1 does not fit.
+ * @param {number} widthSprites
+ * @param {number} heightSprites
+ * @param {number} spritePoint
+ * @param {number} screenWidthPoints
+ * @param {number} screenHeightPoints
+ */
+export function enlargedScale(widthSprites, heightSprites, spritePoint, screenWidthPoints, screenHeightPoints) {
+  const unitW = widthSprites * spritePoint;
+  const unitH = heightSprites * spritePoint;
+  if (!(unitW > 0) || !(unitH > 0)) return 0;
+  const fitW = Math.floor((screenWidthPoints * MAP_ENLARGED_WIDTH) / unitW);
+  const fitH = Math.floor((screenHeightPoints * MAP_ENLARGED_HEIGHT) / unitH);
+  const scale = Math.min(fitW, fitH);
+  return scale >= 1 ? scale : 0;
+}
+
+/**
+ * A tap enlarges a shown map, or collapses an enlarged one.
+ * A pause, an inventory pause, a text box, or the end screen leaves it as it is.
+ * @param {{
+ *   shown: boolean,
+ *   enlarged: boolean,
+ *   paused: boolean,
+ *   inventory: boolean,
+ *   text: boolean,
+ *   ended: boolean,
+ * }} gate
+ */
+export function toggleMinimap(gate) {
+  if (!gate.shown || gate.paused || gate.inventory || gate.text || gate.ended) {
+    return { enlarged: gate.enlarged === true, accepted: false };
+  }
+  return { enlarged: gate.enlarged !== true, accepted: true };
+}
+
+/**
+ * Stick, A, B, pause, inventory, and Wrap it up do nothing while the map is enlarged.
+ * @param {boolean} enlarged
+ * @param {string} control
+ */
+export function controlIgnored(enlarged, control) {
+  return enlarged === true && MAP_BLOCKED_CONTROLS.includes(control);
+}
+
+/**
+ * Held stick and buttons are dropped when the map opens.
+ */
+export function releasedInputs() {
+  return {
+    move: { x: 0, y: 0 },
+    attack: false,
+    interact: false,
+    interactHeld: false,
+    usePotion: false,
+    dismiss: false,
+  };
+}
+
+/**
+ * The slice loop skips its step while this is true. The enlarged map freezes
+ * the world the same way the pause button does.
+ * @param {{ paused: boolean, enlarged: boolean, appActive: boolean, done: boolean }} gate
+ */
+export function sliceFrozen(gate) {
+  return gate.paused === true || gate.enlarged === true || gate.appActive === false || gate.done === true;
 }
 
 /**

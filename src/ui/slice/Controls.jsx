@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 
@@ -25,23 +25,30 @@ const CROSS_SPAN = PAD - 44;
  *   onAttack: () => void,
  *   onInteract: () => void,
  *   onInteractHeld: (held: boolean) => void,
+ *   suspended?: boolean,
  * }} props
  */
-export function SliceControls({ onMove, onAttack, onInteract, onInteractHeld }) {
+export function SliceControls({ onMove, onAttack, onInteract, onInteractHeld, suspended = false }) {
   const [knob, setKnob] = useState({ x: 0, y: 0 });
   const [held, setHeld] = useState(false);
   const onMoveRef = useRef(onMove);
   const onAttackRef = useRef(onAttack);
   const onInteractRef = useRef(onInteract);
   const onInteractHeldRef = useRef(onInteractHeld);
+  const suspendedRef = useRef(suspended);
   onMoveRef.current = onMove;
   onAttackRef.current = onAttack;
   onInteractRef.current = onInteract;
   onInteractHeldRef.current = onInteractHeld;
+  suspendedRef.current = suspended;
 
   const aimRef = useRef(/** @type {(x: number, y: number) => void} */ (() => {}));
   const releaseRef = useRef(() => {});
   aimRef.current = (x, y) => {
+    if (suspendedRef.current) {
+      releaseRef.current();
+      return;
+    }
     const dx = x - RADIUS;
     const dy = y - RADIUS;
     setHeld(true);
@@ -53,6 +60,10 @@ export function SliceControls({ onMove, onAttack, onInteract, onInteractHeld }) 
     setKnob({ x: 0, y: 0 });
     onMoveRef.current({ x: 0, y: 0 });
   };
+
+  useEffect(() => {
+    if (suspended) releaseRef.current();
+  }, [suspended]);
 
   const pad = useMemo(
     () =>
@@ -114,6 +125,7 @@ export function SliceControls({ onMove, onAttack, onInteract, onInteractHeld }) 
           style={{ position: 'absolute', top: 0, right: 0 }}
           simultaneousWith={pad}
           onPress={() => onAttackRef.current()}
+          suspendedRef={suspendedRef}
         />
         <ActionButton
           label="B"
@@ -122,6 +134,7 @@ export function SliceControls({ onMove, onAttack, onInteract, onInteractHeld }) 
           onPress={() => onInteractRef.current()}
           onRelease={() => onInteractHeldRef.current(false)}
           onHold={() => onInteractHeldRef.current(true)}
+          suspendedRef={suspendedRef}
         />
       </View>
     </View>
@@ -136,9 +149,10 @@ export function SliceControls({ onMove, onAttack, onInteract, onInteractHeld }) 
  *   onHold?: () => void,
  *   onRelease?: () => void,
  *   simultaneousWith: ReturnType<typeof Gesture.Pan>,
+ *   suspendedRef: { current: boolean },
  * }} props
  */
-function ActionButton({ label, style, onPress, onHold, onRelease, simultaneousWith }) {
+function ActionButton({ label, style, onPress, onHold, onRelease, simultaneousWith, suspendedRef }) {
   const [down, setDown] = useState(false);
   const onPressRef = useRef(onPress);
   const onHoldRef = useRef(onHold);
@@ -154,6 +168,7 @@ function ActionButton({ label, style, onPress, onHold, onRelease, simultaneousWi
         .maxPointers(1)
         .simultaneousWithExternalGesture(simultaneousWith)
         .onBegin(() => {
+          if (suspendedRef.current) return;
           setDown(true);
           onPressRef.current();
           onHoldRef.current?.();
