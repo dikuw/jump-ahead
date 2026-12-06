@@ -31,6 +31,7 @@ import { SliceControls } from './Controls.jsx';
 import { DeathGhostView } from './DeathGhost.jsx';
 import { clearSliceResume, writeSliceResume, SLICE_RESUME_VERSION } from './resume.js';
 import { RoomLayer } from './RoomLayer.jsx';
+import { Minimap } from './Minimap.jsx';
 import { TileImage, archivistSprite, heroSprite, maidenSprite, monkSprite, spriteSource, wardenSprite } from './sprites.jsx';
 
 const KEY_TO_DIR = {
@@ -117,6 +118,8 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
     }),
   );
   const [hurtOn, setHurtOn] = useState(false);
+  const [mapGap, setMapGap] = useState(/** @type {{ x: number, y: number, width: number, height: number } | null} */ (null));
+  const mapGapRef = useRef(/** @type {{ x: number, y: number, width: number, height: number } | null} */ (null));
   const active = useActiveClock(
     handoff
       ? {
@@ -985,7 +988,24 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
           ) : null}
         </View>
       </View>
-      <View style={{ flex: 1 }} />
+      <View
+        style={{ flex: 1 }}
+        onLayout={(event) => {
+          const next = event.nativeEvent.layout;
+          const prev = mapGapRef.current;
+          if (
+            prev &&
+            prev.x === next.x &&
+            prev.y === next.y &&
+            prev.width === next.width &&
+            prev.height === next.height
+          ) {
+            return;
+          }
+          mapGapRef.current = next;
+          setMapGap(next);
+        }}
+      />
       <View style={{ alignItems: 'center', gap: 6, paddingBottom: 4, width: '100%' }}>
         <SliceControls
           onMove={setMove}
@@ -1047,6 +1067,27 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
         <View style={overlayStyle}>
           <HudButton label="Resume" onPress={() => setSlicePaused(false)} />
           <HudButton label="Quit" onPress={onQuit} />
+        </View>
+      ) : null}
+      {mapGap && world.maze ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: mapGap.x,
+            top: mapGap.y,
+            width: mapGap.width,
+            height: mapGap.height,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}>
+          <Minimap
+            maze={world.maze}
+            mazeId={world.mazeId}
+            visited={world.visited ?? []}
+            screenWidth={width}
+            pixelRatio={pixelRatio}
+          />
         </View>
       ) : null}
     </SafeAreaView>

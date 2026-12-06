@@ -7,7 +7,7 @@ import test from 'node:test';
 import { ROOMS } from '../content/rooms.js';
 import { createRunState } from '../engine/director.js';
 import { TILE } from './constants.js';
-import { DOOR_AT, OPPOSITE, WALK_MINUTES, arrivalShifts, buildMaze, layoutFault, standCell } from './maze.js';
+import { DOOR_AT, DUNGEON_ROOM_CAP, DUNGEON_ROOM_SCALE, OPPOSITE, WALK_MINUTES, arrivalShifts, buildMaze, layoutFault, standCell } from './maze.js';
 import { RESPAWN_HP, createWorld, stepWorld } from './sliceWorld.js';
 
 const idle = { move: null, attack: false };
@@ -15,11 +15,14 @@ const idle = { move: null, attack: false };
 test('inside tiles are open and the same seed rebuilds the same maze', () => {
   assert.deepEqual(arrivalShifts(), []);
   assert.equal(WALK_MINUTES, 0.0375);
+  assert.equal(DUNGEON_ROOM_SCALE, 1.8);
+  assert.equal(DUNGEON_ROOM_CAP, 20);
   for (const budget of [5, 10, 30]) {
     for (const seed of [1, 2, 100]) {
       const run = createRunState(budget, seed);
       const maze = buildMaze(run);
       assert.equal(layoutFault(maze), null);
+      assert.equal(maze.count, budget === 5 ? 13 : 20);
       const again = buildMaze(run);
       assert.equal(again.anteId, maze.anteId);
       assert.equal(again.specialId, maze.specialId);
@@ -28,7 +31,9 @@ test('inside tiles are open and the same seed rebuilds the same maze', () => {
     }
     const spent = createRunState(budget, 1);
     spent.elapsedMinutes = budget * 0.25;
-    assert.equal(layoutFault(buildMaze(spent)), null);
+    const cave = buildMaze(spent);
+    assert.equal(layoutFault(cave), null);
+    assert.equal(cave.count, budget === 5 ? 9 : 20);
   }
 });
 

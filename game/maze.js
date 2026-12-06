@@ -3,8 +3,9 @@
 /**
  * Dungeon maze. Rooms sit on an integer grid and the links are a tree.
  * The count is the rooms the director would plan for this budget, plus one
- * chest room when that plan has no chest. The boss, the exit, and the maiden
- * are a straight tail after the antechamber. They are not maze cells.
+ * chest room when that plan has no chest, multiplied by DUNGEON_ROOM_SCALE
+ * and capped at 20. The boss, the exit, and the maiden are a straight tail
+ * after the antechamber. They are not maze cells.
  * Plain ESM: do not import React, React Native, or Expo.
  */
 
@@ -19,6 +20,12 @@ export const WALK_TILES = 9;
 
 /** Minutes to cross one room at the hero's walk speed. Returns pay it too. */
 export const WALK_MINUTES = WALK_TILES / TILES_PER_SECOND / 60;
+
+/** Multiplier on the director's maze-room count. Rounded, then capped. */
+export const DUNGEON_ROOM_SCALE = 1.8;
+
+/** Maze cells after the scale. The boss, exit, and maiden are not included. */
+export const DUNGEON_ROOM_CAP = 20;
 
 /**
  * The one door tile on each wall. The other border tiles, including the four
@@ -148,14 +155,16 @@ export function planMazeBeats(runState) {
 
 /**
  * Maze cells for that plan. A chest room is added when the plan has none.
+ * That count is multiplied by DUNGEON_ROOM_SCALE, rounded, and capped at 20.
  * Two cells cannot hold an off-path dead end, so a plan that small is raised
- * to 3. `added` is how many cells that raise contributed.
+ * to 3. `added` is how many cells the scale and that raise contributed.
  * @param {import('../content/sliceBeats.js').SliceBeat[]} beats
  */
 export function mazeSize(beats) {
   const hasChest = beats.some((beat) => beat.room === 'chest');
   const planned = beats.length + (hasChest ? 0 : 1);
-  const rooms = Math.max(planned, 3);
+  const scaled = Math.round(planned * DUNGEON_ROOM_SCALE);
+  const rooms = Math.min(DUNGEON_ROOM_CAP, Math.max(scaled, 3));
   return { planned, rooms, extraChest: !hasChest, added: rooms - planned };
 }
 
