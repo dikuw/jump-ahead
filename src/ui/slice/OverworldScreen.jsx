@@ -14,6 +14,8 @@ import { motePlace, moteVisible } from '../../../game/dust.js';
 import { HERO_FLASH_SECONDS } from '../../../game/heroDeath.js';
 import { normalize } from '../../../game/input.js';
 import { advance, createClock } from '../../../game/loop.js';
+import { itemsBlocked } from '../../../game/inventory.js';
+import { releasedInputs, spritePointFor } from '../../../game/minimap.js';
 import { beginOverworld, generateOverworld, handoffDirector, stepOverworld } from '../../../game/overworld.js';
 import { MAX_HP } from '../../../game/sliceHero.js';
 import { formatClock, roundMinutes } from '../format.js';
@@ -22,6 +24,7 @@ import { playSound, setSoundPaused, soundAppState } from '../sounds.js';
 import { useActiveClock } from '../useActiveClock.js';
 import { SliceControls } from './Controls.jsx';
 import { DeathGhostView } from './DeathGhost.jsx';
+import { ItemsPanel } from './ItemsPanel.jsx';
 import { OverworldLayer } from './OverworldLayer.jsx';
 import { writeSliceResume, SLICE_RESUME_VERSION } from './resume.js';
 import { ClawSwipe, Tongue } from './attacks.jsx';
@@ -92,6 +95,8 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
             killed: Array.isArray(resume.bearsKilled) ? resume.bearsKilled : [],
             lizardsKilled: Array.isArray(resume.lizardsKilled) ? resume.lizardsKilled : [],
             spidersKilled: Array.isArray(resume.spidersKilled) ? resume.spidersKilled : [],
+            swordLevel: typeof resume.swordLevel === 'number' ? resume.swordLevel : 1,
+            ironChestOpened: resume.ironChestOpened === true,
           }
         : { seed: opened.seed },
     ),
@@ -111,6 +116,11 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
   );
   const wrapUsedRef = useRef(resume?.wrapUp === true);
   const pausedRef = useRef(resume != null);
+  const itemsRef = useRef(false);
+  const [itemsOpen, setItemsOpen] = useState(false);
+  const ironFoundRef = useRef(
+    resume && typeof resume.ironFoundMinutes === 'number' ? resume.ironFoundMinutes : null,
+  );
   const enteredRef = useRef(false);
   const persistRef = useRef(() => {});
   const onEnterRef = useRef(onEnter);
@@ -123,12 +133,58 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
   const [walkFrame, setWalkFrame] = useState(0);
   const attackRef = useRef(false);
   const potionRef = useRef(false);
+  const interactRef = useRef(false);
+  const dismissRef = useRef(false);
+  const holdClockRef = useRef(active.setHeld);
+  holdClockRef.current = active.setHeld;
   const appActiveRef = useRef(AppState.currentState !== 'background');
   const orderRef = useRef(/** @type {string[]} */ ([]));
 
   const setMove = useCallback((vector) => {
+    if (itemsRef.current) {
+      moveRef.current = { x: 0, y: 0 };
+      return;
+    }
     moveRef.current = vector;
   }, []);
+
+  const dropHeldInputs = useCallback(() => {
+    const dropped = releasedInputs();
+    moveRef.current = dropped.move;
+    attackRef.current = dropped.attack;
+    interactRef.current = dropped.interact;
+    potionRef.current = dropped.usePotion;
+    dismissRef.current = dropped.dismiss;
+    orderRef.current = [];
+  }, []);
+
+  const closeItems = useCallback(() => {
+    if (!itemsRef.current) return;
+    dropHeldInputs();
+    itemsRef.current = false;
+    setItemsOpen(false);
+    if (!pausedRef.current && stateRef.current.phase !== 'dying') active.setPaused(false);
+    setSoundPaused(pausedRef.current);
+  }, [active.setPaused, dropHeldInputs]);
+
+  const openItems = useCallback(() => {
+    const current = stateRef.current;
+    if (
+      itemsBlocked({
+        text: current.note != null,
+        paused: pausedRef.current,
+        map: false,
+        ended: enteredRef.current,
+      })
+    ) {
+      return;
+    }
+    dropHeldInputs();
+    itemsRef.current = true;
+    setItemsOpen(true);
+    setSoundPaused(true);
+    active.setPaused(true);
+  }, [active.setPaused, dropHeldInputs]);
 
   const setSlicePaused = useCallback(
     (value) => {
@@ -146,10 +202,10 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
 
   useEffect(() => {
     if (state.phase === 'dying') {
-      active.setPaused(true);
+      if (!itemsRef.current) active.setPaused(true);
       return;
     }
-    if (!pausedRef.current) active.setPaused(false);
+    if (!pausedRef.current && !itemsRef.current) active.setPaused(false);
   }, [state.phase, active.setPaused]);
 
   useEffect(() => {
@@ -166,7 +222,8 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
     const clock = createClock();
     let raf = 0;
     const tick = (now) => {
-      const frozen = pausedRef.current || !appActiveRef.current || enteredRef.current;
+      holdClockRef.current(stateRef.current.note != null);
+      const frozen = pausedRef.current || itemsRef.current || !appActiveRef.current || enteredRef.current;
       if (frozen) {
         clock.last = now;
         clock.acc = 0;
@@ -182,9 +239,18 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
         walkRef.current = walking ? walkRef.current + dt : 0;
         const attack = attackRef.current;
         const usePotion = potionRef.current;
+        const interact = interactRef.current;
+        const dismiss = dismissRef.current;
         attackRef.current = false;
         potionRef.current = false;
-        const result = stepOverworld(map, stateRef.current, { move: moveRef.current, attack, usePotion }, dt);
+        interactRef.current = false;
+        dismissRef.current = false;
+        const result = stepOverworld(
+          map,
+          stateRef.current,
+          { move: moveRef.current, attack, usePotion, interact, dismiss },
+          dt,
+        );
         if (result.state !== stateRef.current) {
           stateRef.current = result.state;
           changed = true;
@@ -211,6 +277,10 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
           overworldSeconds: Math.round(actual * 60),
           overworldScreensVisited: visitedRef.current.size,
           overworldBiomesVisited: visitedBiomes(map, visitedRef.current),
+          swordLevel: stateRef.current.swordLevel ?? 1,
+          ironChestOpened: stateRef.current.ironChestOpened === true,
+          ironFoundMinutes: ironFoundRef.current,
+          steelFoundMinutes: null,
           entry: {
             id: handed.beat.id,
             type: handed.beat.type,
@@ -230,6 +300,9 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
         setWalkFrame(frame);
       }
       for (const event of events) {
+        if (event && typeof event === 'object' && event.type === 'sword_found' && event.which === 'iron' && ironFoundRef.current == null) {
+          ironFoundRef.current = snapshotRef.current().activeMinutes;
+        }
         const sound = soundIdFor(event);
         if (sound) playSound(sound);
       }
@@ -256,6 +329,11 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
       setMove(normalize(x, y));
     };
     const down = (event) => {
+      if (itemsRef.current) {
+        orderRef.current = [];
+        setMove({ x: 0, y: 0 });
+        return;
+      }
       const dir = KEY_TO_DIR[event.key];
       if (dir) {
         event.preventDefault();
@@ -265,6 +343,7 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
         return;
       }
       if ((event.key === 'a' || event.key === 'A') && !event.repeat) attackRef.current = true;
+      if ((event.key === 'b' || event.key === 'B') && !event.repeat) interactRef.current = true;
     };
     const up = (event) => {
       const dir = KEY_TO_DIR[event.key];
@@ -313,6 +392,10 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
       bearsKilled: current.killed,
       lizardsKilled: current.lizardsKilled ?? [],
       spidersKilled: current.spidersKilled ?? [],
+      swordLevel: current.swordLevel ?? 1,
+      ironChestOpened: current.ironChestOpened === true,
+      ironFoundMinutes: ironFoundRef.current,
+      steelFoundMinutes: null,
     });
   };
   const torchLeft = budget > 0 ? Math.max(0, (budget - active.activeMinutes) / budget) : 0;
@@ -387,6 +470,22 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
         <View style={{ alignItems: 'center' }}>
           <View style={{ width: fieldWidth, height: fieldHeight, overflow: 'hidden', backgroundColor: palette.darkest }}>
             <OverworldLayer tiles={screen.tiles} scale={scale} tilePoints={tilePoints} />
+            {map.ironChest &&
+            map.ironChest.screenCol === state.screenCol &&
+            map.ironChest.screenRow === state.screenRow ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: snapPoints(map.ironChest.col * TILE, tilePoints, pixelRatio),
+                  top: snapPoints(map.ironChest.row * TILE, tilePoints, pixelRatio),
+                }}>
+                <TileImage
+                  source={spriteSource(state.ironChestOpened ? 'chestOpen' : 'chest', scale)}
+                  size={tilePoints}
+                />
+              </View>
+            ) : null}
             {(state.dust ?? []).flatMap((cloud) =>
               cloud.motes.map((mote) => {
                 if (!moteVisible(cloud, mote)) return null;
@@ -591,19 +690,44 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
                 <TileImage source={spriteSource('sword', scale)} size={tilePoints} />
               </View>
             ) : null}
+            {state.note ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  minHeight: 44,
+                  justifyContent: 'center',
+                  backgroundColor: palette.darkest,
+                  paddingHorizontal: 8,
+                  paddingVertical: 6,
+                }}>
+                <Text style={{ color: palette.ui.text, fontSize: 14, lineHeight: 18, textAlign: 'center' }}>
+                  {state.note}
+                </Text>
+              </View>
+            ) : null}
           </View>
         </View>
         <View style={{ flex: 1 }} />
         <View style={{ alignItems: 'center', gap: 6, paddingBottom: 4, width: '100%' }}>
           <SliceControls
+            suspended={itemsOpen}
             onMove={setMove}
             onAttack={() => {
+              if (itemsRef.current) return;
               attackRef.current = true;
             }}
-            onInteract={() => {}}
+            onInteract={() => {
+              if (itemsRef.current) return;
+              interactRef.current = true;
+            }}
             onInteractHeld={() => {}}
           />
           <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 12, width: '100%' }}>
+            <HudButton label="Items" fill onPress={openItems} />
             <HudButton
               label="Inventory"
               disabled={state.potions < 1}
@@ -611,6 +735,7 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
               icon={state.potions > 0 ? spriteSource('loot', scale) : undefined}
               count={state.potions > 0 ? state.potions : undefined}
               onPress={() => {
+                if (itemsRef.current) return;
                 potionRef.current = true;
               }}
             />
@@ -618,19 +743,49 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
               label="Wrap it up"
               fill
               onPress={() => {
+                if (itemsRef.current) return;
                 wrapUsedRef.current = true;
               }}
             />
-            <HudButton label="Pause" fill onPress={() => setSlicePaused(true)} />
+            <HudButton
+              label="Pause"
+              fill
+              onPress={() => {
+                if (itemsRef.current) return;
+                setSlicePaused(true);
+              }}
+            />
           </View>
         </View>
-        {active.paused && state.phase !== 'dying' && !enteredRef.current ? (
+        {state.note ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss"
+            onPress={() => {
+              dismissRef.current = true;
+            }}
+            style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}
+          />
+        ) : null}
+        {active.paused && !itemsOpen && state.phase !== 'dying' && !enteredRef.current ? (
           <View style={overlayStyle}>
             <HudButton label="Resume" onPress={() => setSlicePaused(false)} />
             <HudButton label="Quit" onPress={onQuit} />
           </View>
         ) : null}
       </SafeAreaView>
+      {itemsOpen ? (
+        <ItemsPanel
+          swordLevel={state.swordLevel ?? 1}
+          hp={state.hero.hp}
+          maxHp={MAX_HP}
+          potions={state.potions}
+          hasKey={false}
+          scale={scale}
+          borderWidth={spritePointFor(width, pixelRatio)}
+          onClose={closeItems}
+        />
+      ) : null}
     </GestureHandlerRootView>
   );
 }

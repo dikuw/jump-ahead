@@ -853,7 +853,11 @@ test('the maiden blocks the hero, and the rescue text ends the run', () => {
   assert.equal(after.world.hero.x, finished.world.hero.x);
 
   const body = {
-    version: 5,
+    version: 6,
+    swordLevel: 1,
+    ironChestOpened: false,
+    ironFoundMinutes: null,
+    steelFoundMinutes: null,
     mazeElapsed: 0,
     mazePace: 1,
     mazeId: '0,0',

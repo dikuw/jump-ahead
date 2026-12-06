@@ -2,7 +2,7 @@
 
 /**
  * The overworld bear. One per some screens. It never changes the tiles.
- * Sword damage is the existing one heart per hit, so 2 HP is two hits.
+ * The Training Sword takes one heart per hit, so 2 HP is two hits.
  * Plain ESM: do not import React, React Native, or Expo.
  */
 

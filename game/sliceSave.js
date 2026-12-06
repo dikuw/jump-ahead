@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * Saved slice run. Version 5 drops saves from before the iron key,
+ * Saved slice run. Version 6 drops saves from before the sword levels,
  * including in-progress overworld saves.
  * Plain ESM: do not import React, React Native, or Expo.
  */
@@ -13,7 +13,7 @@ import { MAX_HP } from './sliceHero.js';
 import { POTION_CAP } from './sliceWorld.js';
 
 /** Bump this when the saved shape changes. Older saves are discarded. */
-export const SLICE_RESUME_VERSION = 5;
+export const SLICE_RESUME_VERSION = 6;
 
 export const BUDGET_STEPS = [5, 10, 15, 20, 25, 30];
 
@@ -117,6 +117,7 @@ export function parseSliceResume(raw) {
   }
   if (saved.keyChestOpened === true && typeof saved.keyFoundMinutes !== 'number') return null;
   if (saved.keyChestOpened !== true && saved.keyFoundMinutes !== null) return null;
+  if (!swordFields(saved)) return null;
   return saved;
 }
 
@@ -229,7 +230,26 @@ function parseOverworld(saved) {
   if (!Array.isArray(lizardsKilled) || !lizardsKilled.every((item) => typeof item === 'string')) return null;
   const spidersKilled = saved.spidersKilled == null ? [] : saved.spidersKilled;
   if (!Array.isArray(spidersKilled) || !spidersKilled.every((item) => typeof item === 'string')) return null;
+  if (!swordFields(saved)) return null;
   return { ...saved, bearsKilled, lizardsKilled, spidersKilled };
+}
+
+/**
+ * Sword level stays, and a found sword remembers when it was found.
+ * @param {Record<string, unknown>} saved
+ */
+function swordFields(saved) {
+  if (saved.swordLevel !== 1 && saved.swordLevel !== 2 && saved.swordLevel !== 3) return false;
+  if (typeof saved.ironChestOpened !== 'boolean') return false;
+  if (saved.ironFoundMinutes !== null && (typeof saved.ironFoundMinutes !== 'number' || saved.ironFoundMinutes < 0)) {
+    return false;
+  }
+  if (saved.steelFoundMinutes !== null && (typeof saved.steelFoundMinutes !== 'number' || saved.steelFoundMinutes < 0)) {
+    return false;
+  }
+  if (saved.ironChestOpened === true && typeof saved.ironFoundMinutes !== 'number') return false;
+  if (saved.ironChestOpened !== true && saved.ironFoundMinutes !== null) return false;
+  return true;
 }
 
 /**

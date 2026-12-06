@@ -9,12 +9,13 @@
  */
 
 import { isSolid } from '../content/tiles.js';
+import { IRON_SWORD_LINE, raiseSword, swordHitDamage } from './sword.js';
 import { nextSliceBeat } from '../content/sliceBeats.js';
 import { createRunState, recordBeat } from '../engine/director.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
-import { bearForEntry, bearSwipeRect, stepBear } from './bear.js';
-import { lizardBodyRect, lizardForEntry, lizardTongueRect, stepLizard } from './lizard.js';
-import { SPIDER_HEART_DROP_CHANCE, spiderBodyRect, spiderForEntry, stepSpider } from './spider.js';
+import { bearForEntry, bearSpawns, bearSwipeRect, stepBear } from './bear.js';
+import { lizardBodyRect, lizardForEntry, lizardSpawns, lizardTongueRect, stepLizard } from './lizard.js';
+import { SPIDER_HEART_DROP_CHANCE, spiderBodyRect, spiderForEntry, spiderSpawns, stepSpider } from './spider.js';
 import {
   FLASH_SECONDS,
   HURT_INVULN,
@@ -76,6 +77,7 @@ export const SPAWN_ROW = 10;
  *   start: { col: number, row: number },
  *   spawn: { col: number, row: number },
  *   entrance: { screenCol: number, screenRow: number, col: number, row: number },
+ *   ironChest: { screenCol: number, screenRow: number, col: number, row: number } | null,
  * }} Overworld
  * @typedef {{
  *   hero: import('./sliceHero.js').SliceHero,
@@ -85,6 +87,9 @@ export const SPAWN_ROW = 10;
  *   potionsUsed: number,
  *   entry: { x: number, y: number, facing: Facing },
  *   enteredDungeon: boolean,
+ *   swordLevel: number,
+ *   ironChestOpened: boolean,
+ *   note: string | null,
  *   seed: number,
  *   killed: string[],
  *   lizardsKilled: string[],
@@ -166,6 +171,10 @@ export function generateOverworld(seed, budgetMinutes) {
     start,
     spawn: { col: SPAWN_COL, row: SPAWN_ROW },
     entrance: cave,
+    ironChest: placeIronChest(
+      { width: grid.width, height: grid.height, screens, start, spawn: { col: SPAWN_COL, row: SPAWN_ROW }, entrance: cave, ironChest: null },
+      seed,
+    ),
   };
 }
 
@@ -184,6 +193,8 @@ export function generateOverworld(seed, budgetMinutes) {
  *   killed?: string[],
  *   lizardsKilled?: string[],
  *   spidersKilled?: string[],
+ *   swordLevel?: number,
+ *   ironChestOpened?: boolean,
  * }} [options]
  * @returns {OverworldState}
  */
@@ -212,6 +223,9 @@ export function beginOverworld(world, options = {}) {
     potionsUsed: options.potionsUsed ?? 0,
     entry,
     enteredDungeon: false,
+    swordLevel: options.swordLevel ?? 1,
+    ironChestOpened: options.ironChestOpened === true,
+    note: null,
     seed,
     killed,
     lizardsKilled,
@@ -235,12 +249,13 @@ export function beginOverworld(world, options = {}) {
  * The swing does not change them.
  * @param {Overworld} world
  * @param {OverworldState} state
- * @param {{ move: { x: number, y: number } | null, attack: boolean, usePotion: boolean }} input
+ * @param {{ move: { x: number, y: number } | null, attack: boolean, usePotion: boolean, interact?: boolean, dismiss?: boolean }} input
  * @param {number} dtSeconds
  * @returns {{ state: OverworldState, events: import('./sliceWorld.js').WorldEvent[] }}
  */
 export function stepOverworld(world, state, input, dtSeconds) {
   if (state.enteredDungeon) return { state, events: [] };
+  if (state.note) return stepOverworldNote(state, input);
   if (state.phase === 'dying') return stepOverworldDying(world, state, dtSeconds);
   const screen = world.screens[state.screenRow]?.[state.screenCol];
   if (!screen) return { state, events: [] };
@@ -267,13 +282,38 @@ export function stepOverworld(world, state, input, dtSeconds) {
     events.push('swing');
     events.push({ type: 'sword_swing' });
   }
-  const moved = slide(hero, input.move, dtSeconds, screen.tiles, screen.gaps);
+  const ground = chestTiles(screen, world.ironChest, state.ironChestOpened === true, state.screenCol, state.screenRow);
+  const moved = slide(hero, input.move, dtSeconds, ground, screen.gaps);
   hero = moved.hero;
   if (moved.depart) {
     const shifted = shiftScreen(world, state, hero, moved.depart, potions, potionsUsed, dtSeconds);
     return { state: shifted, events };
   }
-  const fought = fightBears(state, hero, screen.tiles, events, dtSeconds);
+  const faced = facedCell(hero);
+  const chest = world.ironChest;
+  if (
+    input.interact === true &&
+    state.ironChestOpened !== true &&
+    chest &&
+    chest.screenCol === state.screenCol &&
+    chest.screenRow === state.screenRow &&
+    faced.col === chest.col &&
+    faced.row === chest.row
+  ) {
+    return {
+      state: {
+        ...state,
+        hero,
+        potions,
+        potionsUsed,
+        ironChestOpened: true,
+        swordLevel: raiseSword(state.swordLevel, 2),
+        note: IRON_SWORD_LINE,
+      },
+      events: [{ type: 'sword_found', which: 'iron' }],
+    };
+  }
+  const fought = fightBears(state, hero, ground, events, dtSeconds);
   hero = tickTimers(fought.hero, dtSeconds);
   if (fought.lethal) {
     return {
@@ -972,7 +1012,7 @@ function fightBears(state, hero, tiles, events, dtSeconds) {
     if (!rectsOverlap(swordRect(hero.x, hero.y, hero.swordFacing), bodyRect(bear.x, bear.y))) return bear;
     struck = true;
     const knocked = knockback(bear.x, bear.y, hero.swordFacing, tiles);
-    const hp = bear.hp - 1;
+    const hp = bear.hp - swordHitDamage(state.swordLevel, false);
     return { ...bear, ...knocked, hp, alive: hp > 0, flash: FLASH_SECONDS };
   });
   if (struck) hero = { ...hero, swordHit: true };
@@ -983,7 +1023,7 @@ function fightBears(state, hero, tiles, events, dtSeconds) {
     if (!rectsOverlap(swordRect(hero.x, hero.y, hero.swordFacing), lizardBodyRect(lizard.x, lizard.y))) return lizard;
     struck = true;
     const knocked = knockback(lizard.x, lizard.y, hero.swordFacing, tiles);
-    const hp = lizard.hp - 1;
+    const hp = lizard.hp - swordHitDamage(state.swordLevel, false);
     return { ...lizard, ...knocked, hp, alive: hp > 0, flash: FLASH_SECONDS };
   });
   if (struck) hero = { ...hero, swordHit: true };
@@ -994,7 +1034,7 @@ function fightBears(state, hero, tiles, events, dtSeconds) {
     if (!rectsOverlap(swordRect(hero.x, hero.y, hero.swordFacing), spiderBodyRect(spider.x, spider.y))) return spider;
     struck = true;
     const knocked = knockback(spider.x, spider.y, hero.swordFacing, tiles);
-    const hp = spider.hp - 1;
+    const hp = spider.hp - swordHitDamage(state.swordLevel, false);
     return { ...spider, ...knocked, hp, alive: hp > 0, flash: FLASH_SECONDS };
   });
   if (struck) hero = { ...hero, swordHit: true };
@@ -1301,6 +1341,181 @@ function stepOverworldDying(world, state, dtSeconds) {
     };
   }
   return { state: { ...state, deathTime, ghosts, dust, bones }, events: [] };
+}
+
+/**
+ * One iron-sword chest. Not the start, the entrance, or a mountain screen.
+ * The tile is walkable, at least 3 tiles from every gap, and has a connected neighbor.
+ * @param {Overworld} world
+ * @param {number} seed
+ * @returns {Overworld['ironChest']}
+ */
+export function placeIronChest(world, seed) {
+  const rng = mulberry32(mixSeed(seed >>> 0, 'iron-chest'));
+  const bears = bearSpawns(world, seed);
+  const lizards = lizardSpawns(world, seed);
+  const spiders = spiderSpawns(world, seed);
+  /** @type {NonNullable<Overworld['ironChest']>[]} */
+  const spots = [];
+  for (let row = 0; row < world.height; row += 1) {
+    for (let col = 0; col < world.width; col += 1) {
+      if (col === world.start.col && row === world.start.row) continue;
+      if (col === world.entrance.screenCol && row === world.entrance.screenRow) continue;
+      const screen = world.screens[row]?.[col];
+      if (!screen || screen.biome === 'mountain') continue;
+      const key = `${col},${row}`;
+      /** @type {Set<string>} */
+      const taken = new Set();
+      for (const spawn of [bears[key], lizards[key], spiders[key]]) {
+        if (spawn) taken.add(`${spawn.col},${spawn.row}`);
+      }
+      const open = reachableFloor(screen);
+      for (let y = 1; y < ROWS - 1; y += 1) {
+        for (let x = 1; x < COLS - 1; x += 1) {
+          if (taken.has(`${x},${y}`)) continue;
+          const tile = screen.tiles[y]?.[x];
+          if (!tile || isSolid(tile) || tile === 'ow_entrance') continue;
+          if (!clearOfGaps(x, y, screen.gaps)) continue;
+          const linked = [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ].some(([dx, dy]) => open.has(`${x + /** @type {number} */ (dx)},${y + /** @type {number} */ (dy)}`));
+          if (!linked) continue;
+          spots.push({ screenCol: col, screenRow: row, col: x, row: y });
+        }
+      }
+    }
+  }
+  if (spots.length === 0) return null;
+  return spots[Math.floor(rng() * spots.length)] ?? null;
+}
+
+/**
+ * @param {number} col
+ * @param {number} row
+ * @param {Gaps} gaps
+ */
+function clearOfGaps(col, row, gaps) {
+  for (const cell of gapCells(gaps)) {
+    if (Math.max(Math.abs(cell.col - col), Math.abs(cell.row - row)) < 3) return false;
+  }
+  return true;
+}
+
+/**
+ * @param {Gaps} gaps
+ * @returns {{ col: number, row: number }[]}
+ */
+function gapCells(gaps) {
+  /** @type {{ col: number, row: number }[]} */
+  const cells = [];
+  if (gaps.north != null) {
+    cells.push({ col: gaps.north, row: 0 }, { col: gaps.north + 1, row: 0 });
+  }
+  if (gaps.south != null) {
+    cells.push({ col: gaps.south, row: ROWS - 1 }, { col: gaps.south + 1, row: ROWS - 1 });
+  }
+  if (gaps.west != null) {
+    cells.push({ col: 0, row: gaps.west }, { col: 0, row: gaps.west + 1 });
+  }
+  if (gaps.east != null) {
+    cells.push({ col: COLS - 1, row: gaps.east }, { col: COLS - 1, row: gaps.east + 1 });
+  }
+  return cells;
+}
+
+/**
+ * Walkable tiles that can be reached from a gap.
+ * @param {OverworldScreen} screen
+ */
+function reachableFloor(screen) {
+  /** @type {Set<string>} */
+  const seen = new Set();
+  /** @type {{ col: number, row: number }[]} */
+  const queue = [];
+  /**
+   * @param {number} col
+   * @param {number} row
+   */
+  const add = (col, row) => {
+    if (col < 0 || row < 0 || col >= COLS || row >= ROWS) return;
+    const tile = screen.tiles[row]?.[col];
+    if (!tile || isSolid(tile)) return;
+    const key = `${col},${row}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    queue.push({ col, row });
+  };
+  for (const cell of gapCells(screen.gaps)) {
+    add(cell.col, cell.row);
+    add(cell.col + (cell.row === 0 || cell.row === ROWS - 1 ? 0 : 1), cell.row);
+    if (cell.row === 0) add(cell.col, 1);
+    if (cell.row === ROWS - 1) add(cell.col, ROWS - 2);
+    if (cell.col === 0) add(1, cell.row);
+    if (cell.col === COLS - 1) add(COLS - 2, cell.row);
+  }
+  while (queue.length > 0) {
+    const cell = queue.shift();
+    if (!cell) break;
+    add(cell.col + 1, cell.row);
+    add(cell.col - 1, cell.row);
+    add(cell.col, cell.row + 1);
+    add(cell.col, cell.row - 1);
+  }
+  return seen;
+}
+
+/**
+ * The chest blocks like a pillar. The stored floor tile stays put.
+ * @param {OverworldScreen} screen
+ * @param {Overworld['ironChest']} chest
+ * @param {boolean} opened
+ * @param {number} screenCol
+ * @param {number} screenRow
+ */
+function chestTiles(screen, chest, opened, screenCol, screenRow) {
+  if (!chest || chest.screenCol !== screenCol || chest.screenRow !== screenRow) return screen.tiles;
+  const tiles = screen.tiles.map((row) => row.slice());
+  const line = tiles[chest.row];
+  if (line) line[chest.col] = opened ? 'chestOpen' : 'chest';
+  return tiles;
+}
+
+/**
+ * @param {import('./sliceHero.js').SliceHero} hero
+ */
+function facedCell(hero) {
+  const col = Math.floor((hero.x + TILE / 2) / TILE);
+  const row = Math.floor((hero.y + TILE / 2) / TILE);
+  if (hero.facing === 'left') return { col: col - 1, row };
+  if (hero.facing === 'right') return { col: col + 1, row };
+  if (hero.facing === 'up') return { col, row: row - 1 };
+  return { col, row: row + 1 };
+}
+
+/**
+ * The sword line uses the same hold as a dungeon note. A potion still drinks.
+ * @param {OverworldState} state
+ * @param {{ usePotion: boolean, interact?: boolean, dismiss?: boolean }} input
+ */
+function stepOverworldNote(state, input) {
+  let potions = state.potions;
+  let potionsUsed = state.potionsUsed;
+  let hero = state.hero;
+  /** @type {import('./sliceWorld.js').WorldEvent[]} */
+  const events = [];
+  if (input.usePotion && potions > 0 && hero.hp > 0 && hero.hp < MAX_HP && potions <= POTION_CAP) {
+    potions -= 1;
+    potionsUsed += 1;
+    hero = { ...hero, hp: Math.min(MAX_HP, hero.hp + POTION_HEAL) };
+    events.push('potion');
+    events.push({ type: 'potion_drink' });
+  }
+  const note = input.interact === true || input.dismiss === true ? null : state.note;
+  if (hero === state.hero && potions === state.potions && note === state.note) return { state, events };
+  return { state: { ...state, hero, potions, potionsUsed, note }, events };
 }
 
 /**

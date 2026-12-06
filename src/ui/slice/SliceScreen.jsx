@@ -41,7 +41,9 @@ import { SliceControls } from './Controls.jsx';
 import { DeathGhostView } from './DeathGhost.jsx';
 import { clearSliceResume, writeSliceResume, SLICE_RESUME_VERSION } from './resume.js';
 import { RoomLayer } from './RoomLayer.jsx';
+import { itemsBlocked } from '../../../game/inventory.js';
 import { Minimap } from './Minimap.jsx';
+import { ItemsPanel } from './ItemsPanel.jsx';
 import { TileImage, archivistSprite, heroSprite, maidenSprite, monkSprite, spriteSource, wardenSprite } from './sprites.jsx';
 
 const KEY_TO_DIR = {
@@ -119,6 +121,12 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       visited: resume ? resume.visited : undefined,
       openedChests: resume ? resume.openedChests : undefined,
       hasKey: resume ? resume.hasKey === true : false,
+      swordLevel:
+        handoff && typeof handoff.swordLevel === 'number'
+          ? handoff.swordLevel
+          : resume && typeof resume.swordLevel === 'number'
+            ? resume.swordLevel
+            : 1,
       keyChestOpened: resume ? resume.keyChestOpened === true : false,
       bossDoorUnlocked: resume ? resume.bossDoorUnlocked === true : false,
       doorUnlock:
@@ -132,6 +140,8 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   const mapGapRef = useRef(/** @type {{ x: number, y: number, width: number, height: number } | null} */ (null));
   const mapEnlargedRef = useRef(false);
   const [mapOpen, setMapOpen] = useState(false);
+  const itemsRef = useRef(false);
+  const [itemsOpen, setItemsOpen] = useState(false);
   const collapseMapRef = useRef(/** @type {(pauseAfter: boolean) => void} */ (() => {}));
   const mapSprite = spritePointFor(width, pixelRatio);
   const active = useActiveClock(
@@ -173,6 +183,16 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   );
   const keyFoundRef = useRef(
     resume && typeof resume.keyFoundMinutes === 'number' ? resume.keyFoundMinutes : null,
+  );
+  const ironFoundRef = useRef(
+    handoff && typeof handoff.ironFoundMinutes === 'number'
+      ? handoff.ironFoundMinutes
+      : resume && typeof resume.ironFoundMinutes === 'number'
+        ? resume.ironFoundMinutes
+        : null,
+  );
+  const steelFoundRef = useRef(
+    resume && typeof resume.steelFoundMinutes === 'number' ? resume.steelFoundMinutes : null,
   );
   const overworldLogRef = useRef({
     seconds: handoff ? /** @type {number} */ (handoff.overworldSeconds) : 0,
@@ -226,7 +246,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   }));
 
   const setMove = useCallback((vector) => {
-    if (mapEnlargedRef.current) {
+    if (mapEnlargedRef.current || itemsRef.current) {
       moveRef.current = { x: 0, y: 0 };
       return;
     }
@@ -253,7 +273,36 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
     [active.setPaused],
   );
 
+  const closeItems = useCallback(() => {
+    if (!itemsRef.current) return;
+    dropHeldInputs();
+    itemsRef.current = false;
+    setItemsOpen(false);
+    if (!pausedRef.current && worldRef.current.phase !== 'dying') active.setPaused(false);
+    setSoundPaused(pausedRef.current);
+  }, [active.setPaused, dropHeldInputs]);
+
+  const openItems = useCallback(() => {
+    const current = worldRef.current;
+    if (
+      itemsBlocked({
+        text: Boolean(current.sign || current.note),
+        paused: pausedRef.current,
+        map: mapEnlargedRef.current,
+        ended: current.runComplete === true || doneRef.current,
+      })
+    ) {
+      return;
+    }
+    dropHeldInputs();
+    itemsRef.current = true;
+    setItemsOpen(true);
+    setSoundPaused(true);
+    active.setPaused(true);
+  }, [active.setPaused, dropHeldInputs]);
+
   const openMap = useCallback(() => {
+    if (itemsRef.current) return;
     const current = worldRef.current;
     const model = buildMinimap(current.maze, current.mazeId, current.visited ?? [], width, mapSprite);
     const fit = model.hidden ? 0 : enlargedScale(model.width, model.height, mapSprite, width, height);
@@ -292,10 +341,10 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
 
   useEffect(() => {
     if (world.phase === 'dying') {
-      active.setPaused(true);
+      if (!itemsRef.current) active.setPaused(true);
       return;
     }
-    if (!pausedRef.current) active.setPaused(false);
+    if (!pausedRef.current && !itemsRef.current) active.setPaused(false);
   }, [world.phase, active.setPaused]);
 
   useEffect(() => {
@@ -381,6 +430,11 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
           keyFoundRef.current == null ? 0 : Math.round(keyFoundRef.current * 60),
         door_unlocked: worldRef.current.bossDoorUnlocked === true,
         door_unlocked_by: worldRef.current.doorUnlock ?? null,
+        sword_level_final: worldRef.current.swordLevel ?? 1,
+        iron_sword_found_seconds:
+          ironFoundRef.current == null ? null : Math.round(ironFoundRef.current * 60),
+        steel_sword_found_seconds:
+          steelFoundRef.current == null ? null : Math.round(steelFoundRef.current * 60),
         rooms_total: worldRef.current.maze?.count ?? 0,
         rooms_visited: (worldRef.current.visited ?? []).filter((id) => {
           const kind = worldRef.current.maze?.rooms[id]?.kind;
@@ -445,7 +499,8 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
 
     const tick = (now) => {
       holdClockRef.current(worldRef.current.note != null && worldRef.current.phase === 'play');
-      const frozen = pausedRef.current || mapEnlargedRef.current || !appActiveRef.current || doneRef.current;
+      const frozen =
+        pausedRef.current || itemsRef.current || mapEnlargedRef.current || !appActiveRef.current || doneRef.current;
       if (frozen) {
         clock.last = now;
         clock.acc = 0;
@@ -518,6 +573,9 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
         if (event && typeof event === 'object' && event.type === 'key_found' && keyFoundRef.current == null) {
           keyFoundRef.current = snapshotRef.current().activeMinutes;
         }
+        if (event && typeof event === 'object' && event.type === 'sword_found' && event.which === 'steel' && steelFoundRef.current == null) {
+          steelFoundRef.current = snapshotRef.current().activeMinutes;
+        }
         const sound = soundIdFor(event);
         if (sound) playSound(sound);
       }
@@ -559,7 +617,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       setMove(normalize(x, y));
     };
     const down = (event) => {
-      if (mapEnlargedRef.current) {
+      if (mapEnlargedRef.current || itemsRef.current) {
         orderRef.current = [];
         setMove({ x: 0, y: 0 });
         return;
@@ -579,7 +637,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       }
     };
     const up = (event) => {
-      if (mapEnlargedRef.current) {
+      if (mapEnlargedRef.current || itemsRef.current) {
         interactHeldRef.current = false;
         return;
       }
@@ -675,6 +733,10 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       bossDoorUnlocked: current.bossDoorUnlocked === true,
       doorUnlock: current.doorUnlock ?? null,
       keyFoundMinutes: keyFoundRef.current,
+      swordLevel: current.swordLevel ?? 1,
+      ironChestOpened: ironFoundRef.current != null,
+      ironFoundMinutes: ironFoundRef.current,
+      steelFoundMinutes: steelFoundRef.current,
     });
   };
   const decorIndex = mazeRoom ? mazeRoom.decorIndex : tension.index;
@@ -685,7 +747,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
   decorRef.current = decor;
   const line = world.sign || world.note;
   const mapModel = buildMinimap(world.maze, world.mazeId, world.visited ?? [], width, mapSprite);
-  const pauseMenu = active.paused && world.phase !== 'dying' && !world.runComplete;
+  const pauseMenu = active.paused && !itemsOpen && world.phase !== 'dying' && !world.runComplete;
   const mapInteractive = !mapModel.hidden && !mapOpen && !pauseMenu && !line && !world.runComplete;
   const mapMagnify =
     mapOpen && !mapModel.hidden ? enlargedScale(mapModel.width, mapModel.height, mapSprite, width, height) : 1;
@@ -1101,18 +1163,18 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       />
       <View style={{ alignItems: 'center', gap: 6, paddingBottom: 4, width: '100%' }}>
         <SliceControls
-          suspended={mapOpen}
+          suspended={mapOpen || itemsOpen}
           onMove={setMove}
           onAttack={() => {
-            if (mapEnlargedRef.current) return;
+            if (mapEnlargedRef.current || itemsRef.current) return;
             attackRef.current = true;
           }}
           onInteract={() => {
-            if (mapEnlargedRef.current) return;
+            if (mapEnlargedRef.current || itemsRef.current) return;
             interactRef.current = true;
           }}
           onInteractHeld={(held) => {
-            if (mapEnlargedRef.current) {
+            if (mapEnlargedRef.current || itemsRef.current) {
               interactHeldRef.current = false;
               return;
             }
@@ -1121,13 +1183,18 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
         />
         <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 12, width: '100%' }}>
           <HudButton
+            label="Items"
+            fill
+            onPress={openItems}
+          />
+          <HudButton
             label="Inventory"
             disabled={(world.potions ?? 0) < 1}
             fill
             icon={(world.potions ?? 0) > 0 ? spriteSource('loot', scale) : undefined}
             count={(world.potions ?? 0) > 0 ? world.potions : undefined}
             onPress={() => {
-              if (mapEnlargedRef.current) return;
+              if (mapEnlargedRef.current || itemsRef.current) return;
               potionRef.current = true;
             }}
           />
@@ -1135,7 +1202,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
             label="Wrap it up"
             fill
             onPress={() => {
-              if (mapEnlargedRef.current || wrapUsedRef.current) return;
+              if (mapEnlargedRef.current || itemsRef.current || wrapUsedRef.current) return;
               wrapUsedRef.current = true;
               runRef.current = { ...runRef.current, forceFinale: true };
               const current = worldRef.current;
@@ -1155,7 +1222,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
             label="Pause"
             fill
             onPress={() => {
-              if (mapEnlargedRef.current) return;
+              if (mapEnlargedRef.current || itemsRef.current) return;
               setSlicePaused(true);
             }}
           />
@@ -1171,7 +1238,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
           style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}
         />
       ) : null}
-      {active.paused && world.phase !== 'dying' && !world.runComplete ? (
+      {active.paused && !itemsOpen && world.phase !== 'dying' && !world.runComplete ? (
         <View style={overlayStyle}>
           <HudButton label="Resume" onPress={() => setSlicePaused(false)} />
           <HudButton label="Quit" onPress={onQuit} />
@@ -1215,6 +1282,18 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
         </View>
       ) : null}
     </SafeAreaView>
+    {itemsOpen ? (
+      <ItemsPanel
+        swordLevel={world.swordLevel ?? 1}
+        hp={world.hero.hp}
+        maxHp={MAX_HP}
+        potions={world.potions ?? 0}
+        hasKey={world.hasKey === true}
+        scale={scale}
+        borderWidth={mapSprite}
+        onClose={closeItems}
+      />
+    ) : null}
     {mapOpen && mapMagnify >= 1 ? (
       <Pressable
         accessibilityRole="button"

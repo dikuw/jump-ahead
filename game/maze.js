@@ -117,6 +117,7 @@ const STANDABLE = new Set(['floor', 'entry', 'door', 'monk', 'boss']);
  *   anteId: string,
  *   specialId: string,
  *   secondChestId: string | null,
+ *   steelId: string | null,
  *   campfireId: string | null,
  *   bossId: string,
  *   exitId: string,
@@ -365,6 +366,18 @@ export function layoutFault(maze) {
     if (!extra.offPath || !extra.deadEnd) return 'second chest is not a dead end';
     if (maze.count < 9) return 'second chest in a small maze';
   }
+  /** @type {string[]} */
+  const sideEnds = [];
+  for (const id of cells) {
+    const room = rooms[id];
+    if (room?.offPath && room.deadEnd) sideEnds.push(id);
+  }
+  if (maze.count >= 8) {
+    if (sideEnds.length < 2) return 'fewer than two off-path dead ends';
+    const steel = maze.steelId ? rooms[maze.steelId] : null;
+    if (!steel || !steel.offPath || !steel.deadEnd) return 'steel chest';
+    if (maze.steelId === maze.specialId || maze.steelId === maze.secondChestId) return 'steel chest shares a chest';
+  } else if (maze.steelId) return 'steel chest in a small maze';
   const anteDist = ante.dist;
   for (const id of cells) {
     const room = rooms[id];
@@ -531,6 +544,7 @@ function grow(rng, n) {
     if (degree === 1 && !pathSet.has(id)) sideEnds.push(id);
   }
   if (sideEnds.length === 0) return { error: 'no side dead end' };
+  if (n >= 8 && sideEnds.length < 2) return { error: 'one dead end' };
   let bestDist = -1;
   for (const id of sideEnds) {
     const value = dist.get(id) ?? 0;
@@ -594,6 +608,15 @@ function grow(rng, n) {
       const pool = rest.filter((id) => (dist.get(id) ?? 0) === top);
       secondChestId = pool[Math.floor(rng() * pool.length)] ?? null;
     }
+  }
+
+  /** @type {string | null} */
+  let steelId = null;
+  if (n >= 8) {
+    const steelPool = sideEnds.filter((id) => id !== specialId && id !== secondChestId);
+    if (steelPool.length === 0) return { error: 'no steel room' };
+    steelId = steelPool[Math.floor(rng() * steelPool.length)] ?? null;
+    if (!steelId) return { error: 'no steel room' };
   }
 
   /** @type {Record<string, string>} */
@@ -735,6 +758,7 @@ function grow(rng, n) {
     anteId,
     specialId,
     secondChestId,
+    steelId,
     campfireId,
     bossId: 'boss',
     exitId: 'exit',
