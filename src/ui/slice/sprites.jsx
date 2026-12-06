@@ -112,10 +112,6 @@ export const SLICE_SPRITES = {
   monk_walk_right_1: { 5: require('../../../assets/slice/5/monk_walk_right_1.png'), 6: require('../../../assets/slice/6/monk_walk_right_1.png') },
   monk_walk_right_2: { 5: require('../../../assets/slice/5/monk_walk_right_2.png'), 6: require('../../../assets/slice/6/monk_walk_right_2.png') },
   monk_walk_right_3: { 5: require('../../../assets/slice/5/monk_walk_right_3.png'), 6: require('../../../assets/slice/6/monk_walk_right_3.png') },
-  sword: {
-    5: require('../../../assets/slice/5/sword.png'),
-    6: require('../../../assets/slice/6/sword.png'),
-  },
   heartFull: {
     5: require('../../../assets/slice/5/heartFull.png'),
     6: require('../../../assets/slice/6/heartFull.png'),

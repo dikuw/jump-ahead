@@ -18,6 +18,7 @@ import { itemsBlocked } from '../../../game/inventory.js';
 import { releasedInputs, spritePointFor } from '../../../game/minimap.js';
 import { beginOverworld, generateOverworld, handoffDirector, stepOverworld } from '../../../game/overworld.js';
 import { MAX_HP } from '../../../game/sliceHero.js';
+import { swordSwingFile } from '../../../game/sword.js';
 import { formatClock, roundMinutes } from '../format.js';
 import { styles } from '../styles.js';
 import { playSound, setSoundPaused, soundAppState } from '../sounds.js';
@@ -44,6 +45,12 @@ const SWORD_TURN = {
   right: '90deg',
   down: '180deg',
   left: '-90deg',
+};
+
+const SWORD_SWING = {
+  'sword_swing_1.png': require('../../../assets/sprites/sword_swing_1.png'),
+  'sword_swing_2.png': require('../../../assets/sprites/sword_swing_2.png'),
+  'sword_swing_3.png': require('../../../assets/sprites/sword_swing_3.png'),
 };
 
 /**
@@ -687,7 +694,7 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
                   top: snapPoints(sword.y, tilePoints, pixelRatio),
                   transform: [{ rotate: SWORD_TURN[hero.swordFacing] ?? '0deg' }],
                 }}>
-                <TileImage source={spriteSource('sword', scale)} size={tilePoints} />
+                <TileImage source={SWORD_SWING[swordSwingFile(state.swordLevel)]} size={tilePoints} />
               </View>
             ) : null}
             {state.note ? (

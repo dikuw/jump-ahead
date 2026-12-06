@@ -16,6 +16,17 @@ export const SWORD_NAMES = ['Training Sword', 'Iron Sword', 'Steel Sword'];
 export const IRON_SWORD_LINE = 'You found the Iron Sword! It hits harder.';
 export const STEEL_SWORD_LINE = 'You found the Steel Sword! It hits harder still.';
 
+/** Swing pictures. Each file is a 16×16 tile that points up. */
+export const SWORD_SWING_FILES = ['sword_swing_1.png', 'sword_swing_2.png', 'sword_swing_3.png'];
+
+/**
+ * The swing picture for this level. The hit rectangle does not change with it.
+ * @param {number | null | undefined} level
+ */
+export function swordSwingFile(level) {
+  return SWORD_SWING_FILES[clampSwordLevel(level) - 1] ?? SWORD_SWING_FILES[0];
+}
+
 /**
  * @param {number | null | undefined} level
  */

@@ -30,6 +30,7 @@ import {
 } from '../../../game/minimap.js';
 import { CAMPFIRE_SECONDS, FADE_SECONDS, ROOM_FADE_SECONDS, createWorld, stepWorld } from '../../../game/sliceWorld.js';
 import { MAX_HP } from '../../../game/sliceHero.js';
+import { swordSwingFile } from '../../../game/sword.js';
 import { advance, createClock } from '../../../game/loop.js';
 import { createRunState, recordBeat } from '../../../engine/director.js';
 import { formatClock, roundMinutes } from '../format.js';
@@ -70,6 +71,12 @@ const SWORD_TURN = {
   right: '90deg',
   down: '180deg',
   left: '-90deg',
+};
+
+const SWORD_SWING = {
+  'sword_swing_1.png': require('../../../assets/sprites/sword_swing_1.png'),
+  'sword_swing_2.png': require('../../../assets/sprites/sword_swing_2.png'),
+  'sword_swing_3.png': require('../../../assets/sprites/sword_swing_3.png'),
 };
 
 /**
@@ -1074,7 +1081,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
                 top: snapPoints(sword.y, tilePoints, pixelRatio),
                 transform: [{ rotate: SWORD_TURN[hero.swordFacing] ?? '0deg' }],
               }}>
-              <TileImage source={spriteSource('sword', scale)} size={tilePoints} />
+              <TileImage source={SWORD_SWING[swordSwingFile(world.swordLevel)]} size={tilePoints} />
             </View>
           ) : null}
           {hurtOn ? (

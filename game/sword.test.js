@@ -2,11 +2,15 @@
 // Node's test runner. The app tsconfig has no @types/node.
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { ROOMS } from '../content/rooms.js';
 import { createRunState } from '../engine/director.js';
 import { BEAR_HP } from './bear.js';
+import { SWORD_ACTIVE, swordRect } from './combat.js';
 import { TILE } from './constants.js';
 import { BOSS_HP, MONK_HP } from './enemies.js';
 import { inventoryRows, itemsBlocked } from './inventory.js';
@@ -21,6 +25,7 @@ import {
   STEEL_SWORD_LINE,
   SWORD_DAMAGE,
   swordHitDamage,
+  swordSwingFile,
 } from './sword.js';
 
 test('sword damage hits enemies in full and caps the Warden', () => {
@@ -224,4 +229,49 @@ test('the items panel lists the four rows and stays shut under another overlay',
   assert.equal(itemsBlocked({ text: false, paused: true, map: false, ended: false }), true);
   assert.equal(itemsBlocked({ text: false, paused: false, map: true, ended: false }), true);
   assert.equal(itemsBlocked({ text: false, paused: false, map: false, ended: true }), true);
+});
+
+test('each level draws its own swing picture and the hit rectangle stays 14 by 8', () => {
+  assert.equal(swordSwingFile(1), 'sword_swing_1.png');
+  assert.equal(swordSwingFile(2), 'sword_swing_2.png');
+  assert.equal(swordSwingFile(3), 'sword_swing_3.png');
+  assert.equal(SWORD_ACTIVE, 0.15);
+  for (const facing of ['up', 'down', 'left', 'right']) {
+    const rect = swordRect(0, 0, facing);
+    const across = facing === 'left' || facing === 'right';
+    assert.equal(rect.w, across ? TILE / 2 : (TILE * 7) / 8);
+    assert.equal(rect.h, across ? (TILE * 7) / 8 : TILE / 2);
+  }
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  for (const file of ['src/ui/slice/SliceScreen.jsx', 'src/ui/slice/OverworldScreen.jsx']) {
+    const text = fs.readFileSync(path.join(root, file), 'utf8');
+    assert.match(text, /swordSwingFile\(/);
+    assert.match(text, /sword_swing_1\.png/);
+    assert.match(text, /sword_swing_2\.png/);
+    assert.match(text, /sword_swing_3\.png/);
+    assert.equal(text.includes("spriteSource('sword'"), false);
+  }
+  const items = fs.readFileSync(path.join(root, 'src/ui/slice/ItemsPanel.jsx'), 'utf8');
+  assert.match(items, /item_sword_1\.png/);
+  assert.equal(items.includes('sword_swing_'), false);
+  for (const scale of ['5', '6']) {
+    assert.equal(fs.existsSync(path.join(root, 'assets', 'slice', scale, 'sword.png')), false);
+  }
+  const needles = ['5', '6'].map((scale) => `slice/${scale}/sword.png`);
+  const hits = [];
+  const walk = (dir) => {
+    for (const name of fs.readdirSync(dir)) {
+      const full = path.join(dir, name);
+      if (fs.statSync(full).isDirectory()) {
+        if (name === 'node_modules' || name === '.git') continue;
+        walk(full);
+        continue;
+      }
+      if (!name.endsWith('.js') && !name.endsWith('.jsx')) continue;
+      const text = fs.readFileSync(full, 'utf8');
+      if (needles.some((needle) => text.includes(needle))) hits.push(full);
+    }
+  };
+  walk(root);
+  assert.deepEqual(hits, []);
 });
