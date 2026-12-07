@@ -1,21 +1,21 @@
 // @ts-check
 
 /**
- * Saved slice run. Version 6 drops saves from before the sword levels,
- * including in-progress overworld saves.
+ * Saved slice run. Version 7 drops saves from before the one-minute slider,
+ * including a 5-minute run and any in-progress version 6 save.
  * Plain ESM: do not import React, React Native, or Expo.
  */
 
 import { sliceBeatById } from '../content/sliceBeats.js';
-import { OVERWORLD_GRIDS, COLS, ROWS, TILE } from './constants.js';
+import { COLS, ROWS, TILE, overworldGrid, sliceBudgetSteps } from './constants.js';
 import { BOSS_HP } from './enemies.js';
 import { MAX_HP } from './sliceHero.js';
 import { POTION_CAP } from './sliceWorld.js';
 
 /** Bump this when the saved shape changes. Older saves are discarded. */
-export const SLICE_RESUME_VERSION = 6;
+export const SLICE_RESUME_VERSION = 7;
 
-export const BUDGET_STEPS = [5, 10, 15, 20, 25, 30];
+export const BUDGET_STEPS = sliceBudgetSteps();
 
 /**
  * @typedef {{
@@ -194,7 +194,7 @@ export function createSliceSave(storage) {
  */
 function parseOverworld(saved) {
   if (!BUDGET_STEPS.includes(/** @type {number} */ (saved.budget))) return null;
-  const grid = OVERWORLD_GRIDS[/** @type {number} */ (saved.budget)];
+  const grid = overworldGrid(/** @type {number} */ (saved.budget));
   if (!grid || saved.gridWidth !== grid.width || saved.gridHeight !== grid.height) return null;
   if (!Number.isInteger(saved.seed) || /** @type {number} */ (saved.seed) < 0) return null;
   if (typeof saved.startedAt !== 'string' || saved.startedAt.length === 0) return null;

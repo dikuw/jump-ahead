@@ -124,7 +124,7 @@ test('resume restores the map from the visited set, and the largest map fits', (
   const limit = SCREEN * MAP_WIDTH_FRACTION;
   assert.equal(playfieldScale(Math.round(SCREEN * PIXEL_RATIO)), 6);
   assert.equal(SPRITE, 2);
-  for (const budget of [5, 10, 15, 20, 25, 30]) {
+  for (const budget of [10, 11, 15, 17, 20, 23, 25, 30]) {
     for (let seed = 1; seed <= 1000; seed += 1) {
       const run = createRunState(budget, seed);
       const grown = buildMaze(run);

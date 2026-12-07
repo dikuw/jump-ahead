@@ -88,7 +88,7 @@ test('sword damage hits enemies in full and caps the Warden', () => {
 });
 
 test('the iron chest is one reachable tile off the start, the entrance, and the mountains', () => {
-  for (const budget of [5, 10, 15, 20, 25, 30]) {
+  for (const budget of [10, 12, 15, 17, 20, 23, 25, 27, 30]) {
     for (let seed = 1; seed <= 1000; seed += 1) {
       const world = generateOverworld(seed, budget);
       const chest = world.ironChest;
@@ -141,7 +141,7 @@ test('the iron chest is one reachable tile off the start, the entrance, and the 
 });
 
 test('the steel chest is a chest room off the key, and the level survives death', () => {
-  for (const budget of [5, 10, 15, 20, 25, 30]) {
+  for (const budget of [10, 12, 15, 17, 20, 23, 25, 27, 30]) {
     for (let seed = 1; seed <= 1000; seed += 1) {
       const fresh = buildMaze(createRunState(budget, seed));
       assert.equal(layoutFault(fresh), null);

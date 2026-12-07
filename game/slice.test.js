@@ -355,7 +355,7 @@ test('an open door fades into the next room and ignores input during the fade', 
 });
 
 test('fractional minutes reach the director, and wrap-up reserves the warden then the exit', () => {
-  let state = createRunState(5, 1);
+  let state = createRunState(10, 1);
   const start = nextBeat(state, { beats: SLICE_BEATS });
   assert.equal(start && start.room, 'start');
   state = recordBeat(state, /** @type {NonNullable<typeof start>} */ (start), 0.4, 0);
@@ -853,7 +853,7 @@ test('the maiden blocks the hero, and the rescue text ends the run', () => {
   assert.equal(after.world.hero.x, finished.world.hero.x);
 
   const body = {
-    version: 6,
+    version: 7,
     swordLevel: 1,
     ironChestOpened: false,
     ironFoundMinutes: null,

@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { ROOMS } from '../content/rooms.js';
 import { createRunState } from '../engine/director.js';
-import { TILE } from './constants.js';
+import { TILE, overworldGrid, sliceBudgetSteps } from './constants.js';
 import { DOOR_AT, DUNGEON_ROOM_CAP, DUNGEON_ROOM_SCALE, OPPOSITE, WALK_MINUTES, arrivalShifts, buildMaze, layoutFault, standCell } from './maze.js';
 import { RESPAWN_HP, createWorld, stepWorld } from './sliceWorld.js';
 
@@ -17,12 +17,15 @@ test('inside tiles are open and the same seed rebuilds the same maze', () => {
   assert.equal(WALK_MINUTES, 0.0375);
   assert.equal(DUNGEON_ROOM_SCALE, 1.8);
   assert.equal(DUNGEON_ROOM_CAP, 20);
-  for (const budget of [5, 10, 30]) {
+  let previous = 0;
+  for (const budget of sliceBudgetSteps()) {
     for (const seed of [1, 2, 100]) {
       const run = createRunState(budget, seed);
       const maze = buildMaze(run);
       assert.equal(layoutFault(maze), null);
-      assert.equal(maze.count, budget === 5 ? 13 : 20);
+      assert.equal(maze.count, 20);
+      if (seed === 1 && previous > 0) assert.ok(Math.abs(maze.count - previous) <= 1);
+      if (seed === 1) previous = maze.count;
       const again = buildMaze(run);
       assert.equal(again.anteId, maze.anteId);
       assert.equal(again.specialId, maze.specialId);
@@ -33,12 +36,20 @@ test('inside tiles are open and the same seed rebuilds the same maze', () => {
     spent.elapsedMinutes = budget * 0.25;
     const cave = buildMaze(spent);
     assert.equal(layoutFault(cave), null);
-    assert.equal(cave.count, budget === 5 ? 9 : 20);
+    assert.equal(cave.count, 20);
+    const grid = overworldGrid(budget);
+    const listed = budget % 5 === 0;
+    if (listed) assert.ok(grid.width * grid.height >= 12);
+    if (budget === 12) assert.deepEqual(grid, { width: 4, height: 3 });
+    if (budget === 17) assert.deepEqual(grid, { width: 5, height: 3 });
+    if (budget === 23) assert.deepEqual(grid, { width: 5, height: 4 });
+    if (budget === 27) assert.deepEqual(grid, { width: 6, height: 4 });
+    if (budget === 30) assert.deepEqual(grid, { width: 6, height: 5 });
   }
 });
 
 test('a door arrives one tile inside, and a cleared room stays cleared', () => {
-  const maze = buildMaze(createRunState(5, 4));
+  const maze = buildMaze(createRunState(10, 4));
   const world = createWorld({ maze, hp: 5 });
   const start = maze.rooms[maze.startId];
   const dir = Object.keys(start.links).find((item) => start.links[item] !== 'boss');
@@ -171,7 +182,7 @@ test('the special chest has no enemies, and a second chest is its own', () => {
 });
 
 test('death resets only the current room, and the warden keeps his HP', () => {
-  const maze = buildMaze(createRunState(5, 6));
+  const maze = buildMaze(createRunState(10, 6));
   const combatId = maze.order.find((id) => maze.rooms[id].kind === 'combat');
   const other = maze.order.find((id) => id !== combatId && id.includes(','));
   const combat = createWorld({ maze, mazeId: combatId, hp: 1 });
@@ -211,7 +222,7 @@ test('death resets only the current room, and the warden keeps his HP', () => {
 });
 
 test('wrap it up enters an empty antechamber', () => {
-  const maze = buildMaze(createRunState(5, 9));
+  const maze = buildMaze(createRunState(10, 9));
   const started = createWorld({ maze, wrapUp: true, hp: 5 });
   assert.equal(started.mazeId, maze.anteId);
   assert.equal(started.monks.length, 0);

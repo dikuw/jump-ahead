@@ -28,7 +28,7 @@ import {
   swordRect,
 } from './combat.js';
 import { assignBiomes, BIOME_LOOK, ENTRANCE_DISTANCE_SHARE, FLOOR_MAIN } from './biomes.js';
-import { COLS, OVERWORLD_GRIDS, ROWS, TILE } from './constants.js';
+import { COLS, ROWS, TILE, overworldGrid } from './constants.js';
 import { HITBOX } from './collision.js';
 import { capDust, dustFromDeaths, stepDust } from './dust.js';
 import { ghostsFromDeaths, stepGhosts } from './deathGhost.js';
@@ -141,8 +141,7 @@ export function startScreen(width, height) {
  * @returns {Overworld}
  */
 export function generateOverworld(seed, budgetMinutes) {
-  const grid = OVERWORLD_GRIDS[budgetMinutes];
-  if (!grid) throw new Error(`No overworld grid for ${budgetMinutes} minutes`);
+  const grid = overworldGrid(budgetMinutes);
   const start = startScreen(grid.width, grid.height);
   const biomes = assignBiomes(seed, grid.width, grid.height, start, budgetMinutes);
   const entranceAt = pickEntranceScreen(seed, grid.width, grid.height, start, biomes);

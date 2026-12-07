@@ -49,7 +49,7 @@ Nine effects, all played from events at volume 0.8. The swing starts with the sw
 
 ## Start screen
 
-The app opens on the slice start screen when nothing is saved. The title is Jump Ahead. The hero is the still `hero_down` picture, drawn at 12 times the source pixels. A slider sets the budget from 5 to 30 minutes in steps of 5, starting at 10. Begin uses that budget.
+The app opens on the slice start screen when nothing is saved. The title is Jump Ahead. The hero is the still `hero_down` picture, drawn at 12 times the source pixels. A slider sets the budget from 10 to 30 minutes, one minute at a time, starting at 15. The label is the chosen value, such as "17 min". Begin uses that budget. The run log stores that same number.
 
 A run is written at each room entry and when the app leaves the foreground. Launching with a valid unfinished save skips the start screen, reloads that room from scratch with the same seed, and stays paused until Resume. The save keeps the room index, seed, hearts, potions, director state, active clock, run log, boss HP, boss deaths, and the chosen budget, plus the counters the log already stores. Version 1 is required. A missing, broken, or older save is dropped. Finishing a run clears it. The end screen's Play again button returns to the start screen. The pause overlay has Resume and Quit. Quit leaves for the text game. It does not abandon back to the slice start screen, so the save stays.
 
@@ -61,7 +61,7 @@ A killed monk, archivist, or Warden leaves the fight on the same step as before.
 
 ## Overworld
 
-Begin starts on the overworld. Each screen is 12×12 and shown whole. The grid is in `OVERWORLD_GRIDS`: 5 minutes is 3×3, 10 is 4×3, 15 is 5×3, 20 is 5×4, 25 is 6×4, and 30 is 6×5. The hero starts on the bottom row of screens, in the middle column, or the left of the two middle columns when the width is even. That screen is grassland. The spawn tile is column 5, row 10, the left of the two center columns on the last interior row. Blocking tiles beside and above it are cleared. The three border trees directly south stay, so the bottom edge looks closed. There is no gap there, and the hero cannot walk off the bottom of the map.
+Begin starts on the overworld. Each screen is 12×12 and shown whole. The grid table is 10 minutes at 4×3, 15 at 5×3, 20 at 5×4, 25 at 6×4, and 30 at 6×5. A minute between those uses the largest listed budget that is at most the choice, so 12 stays 4×3 and 17 uses 5×3. The hero starts on the bottom row of screens, in the middle column, or the left of the two middle columns when the width is even. That screen is grassland. The spawn tile is column 5, row 10, the left of the two center columns on the last interior row. Blocking tiles beside and above it are cleared. The three border trees directly south stay, so the bottom edge looks closed. There is no gap there, and the hero cannot walk off the bottom of the map.
 
 Where a neighbor exists, both screens share a two-tile gap whose start is column or row 4, 5, 6, or 7, from the seed. Outside edges have no gap. The gap tiles are that screen's main floor. Grass, sand, mountain ground, path, and the entrance are walkable. Trees, bushes, rocks, cacti, pines, boulders, cliffs, and water stop the hero the way a wall does. The sword does not change them. B opens the Iron Sword chest when the hero faces it, and otherwise does nothing out here.
 
@@ -149,7 +149,7 @@ The Text game button and the Kenney credit are gone from the screens.
 
 ## Biomes
 
-The overworld is grassland, desert, and mountains. Five minutes uses grass and mountain. Ten minutes and up use all three. The grass seed is the start screen. The mountain seed is a screen at the greatest Manhattan distance from the start, with ties broken by the seed. The desert seed is a screen at least 2 from the start and at least 2 from the mountain seed, or the farthest from both when no such screen exists. Every other screen takes the nearest seed. The start screen and the screens above it, left of it, and right of it stay grass.
+The overworld is grassland, desert, and mountains. Every run uses all three. The grass seed is the start screen. The mountain seed is a screen at the greatest Manhattan distance from the start, with ties broken by the seed. The desert seed is a screen at least 2 from the start and at least 2 from the mountain seed, or the farthest from both when no such screen exists. Every other screen takes the nearest seed. The start screen and the screens above it, left of it, and right of it stay grass.
 
 Grass is unchanged: 74% grass_a, the rest grass_b and grass_c, a tree border, trees, bushes, rocks, paths on about half the screens, a pond on about half, and at most 12% interior blocking tiles. Desert is 74% sand_a with sand_b and sand_c, a des_rock border, cacti and rocks in singles and pairs, a 2×2 oasis on about 20% of screens, and at most 8% interior blocking. Mountains are 74% ground_a with ground_b and ground_c, an mtn_cliff border, pines, boulders, two cliff lines of 2 to 4 tiles, a 2×2 tarn on about 20% of screens, and at most 18% interior blocking. A screen that fails the gap check 20 times drops its interior blockers. Water is still ow_water.
 
@@ -163,7 +163,7 @@ The overworld beat is still 25% of the budget. `engine/director.js` is unchanged
 
 ## Five-minute grid
 
-The 5-minute grid is 3×3. The other budgets are unchanged. On all 1000 seeds the start screen and the screens above, left, and right of it are grass, the mountain region has at least one screen, and the cave screen is at least 70% of the way to the farthest screen. None of those seeds needed the farthest-mountain fallback. A saved 5-minute run from the old 3×2 grid is dropped on load. Save version 6 drops every earlier save, overworld and dungeon. The maze section lists the key and sword fields.
+The 5-minute grid is 3×3. The other budgets are unchanged. On all 1000 seeds the start screen and the screens above, left, and right of it are grass, the mountain region has at least one screen, and the cave screen is at least 70% of the way to the farthest screen. None of those seeds needed the farthest-mountain fallback. A saved 5-minute run from the old 3×2 grid is dropped on load. Save version 7 drops every earlier save, overworld and dungeon, including a 5-minute run. The maze section lists the key and sword fields.
 
 The 5-minute slice window is unchanged by the grid. `simulate:slice` never walks the overworld, so the 3×2 figures and the 3×3 figures are the same. The gate is `|active - 5| <= 0.75` on at least 800 of 1000 runs. 0.75 is 15% of the 5-minute budget. Active is the sum of sampled dungeon minutes: each beat's typical time times a lognormal, plus a combat extra and boss-death retries. It does not include the overworld.
 
@@ -209,7 +209,7 @@ The hero arrives one tile inside the opposite door. Those four tiles are open fl
 
 Wrap it up sends the next door to an empty antechamber. If it was already set in the overworld, the hero starts there with the boss door already open. The boss, the exit, and the maiden stay a straight tail after the antechamber.
 
-Save version is 6. A dungeon save keeps the entry elapsed time and pace, the current room, the visited and cleared rooms, the opened chests, the warden's HP, whether the key is held, whether the key chest is open, whether the boss door is unlocked, how that door was unlocked, and the active minutes when the key was found. It also keeps the sword level, whether the overworld sword chest is open, and the active minutes when each sword was found. Those stamps are saved so a resume can still write the log. `key_found_seconds` is 0 when the key was never found. A sword that was never found is blank in the log. Version 5 saves, including an overworld run, are discarded. The log adds rooms_total, rooms_visited, dead_ends_visited, key_found, key_found_seconds, door_unlocked, door_unlocked_by, sword_level_final, iron_sword_found_seconds, and steel_sword_found_seconds. rooms_visited counts maze rooms, not the boss, the exit, or the maiden.
+Save version is 7. A dungeon save keeps the entry elapsed time and pace, the current room, the visited and cleared rooms, the opened chests, the warden's HP, whether the key is held, whether the key chest is open, whether the boss door is unlocked, how that door was unlocked, and the active minutes when the key was found. It also keeps the sword level, whether the overworld sword chest is open, and the active minutes when each sword was found. Those stamps are saved so a resume can still write the log. `key_found_seconds` is 0 when the key was never found. A sword that was never found is blank in the log. Version 6 saves, including a 5-minute run, are discarded. The log adds rooms_total, rooms_visited, dead_ends_visited, key_found, key_found_seconds, door_unlocked, door_unlocked_by, sword_level_final, iron_sword_found_seconds, and steel_sword_found_seconds. rooms_visited counts maze rooms, not the boss, the exit, or the maiden.
 
 A crossing is 9 tiles at 4 tiles a second, 0.0375 minutes. The explorer walks depth-first until it enters the key chest, then walks from there to the antechamber. Turning the key adds no time. Branches that would have come after the key are skipped. First visits also pay the old room-time model.
 
@@ -232,3 +232,21 @@ The Iron Sword is one chest on a seeded overworld screen that is not the start, 
 Items is a fourth button in the same row as Inventory, Wrap it up, and Pause. On an iPhone 14 Pro that row is about 82 points wide per button, and the labels already shrink to fit. It does not move the playfield, the stick, or A and B. The panel uses the same system font as the other HUD buttons. There is no separate pixel font in the project. Tapping Items pauses the clock the way Pause does and opens a full-screen dark violet panel. It lists the sword icon, its name, and its damage, the heart icon with current and max hearts, the potion icon with the count, and the key icon or "Key: none". A tap anywhere closes it. Stick, A, B, Pause, Inventory, Wrap it up, and the minimap do nothing while it is open. It does not open over a text box, the pause menu, the enlarged map, or the end screen. The potion button still drinks a potion. Whether the panel is open is not saved.
 
 This was not played on a phone. Find the Iron Sword on the overworld, open Items and see level 2, and fight a bear and a lizard. Find the Steel Sword in the dungeon. Fight the Warden at each level if you can. Kill the app and resume with a sword. Swing at each level in all four directions in the dungeon and on the overworld, and check that the picture still sits against the hero and rotates with the facing.
+
+## Run length
+
+The slider runs from 10 to 30 minutes and snaps to every whole minute. It starts at 15. The thumb stays 48 points. On an iPhone 14 Pro the track is about 353 points wide, so the thumb centers are about 15 points apart. That is enough to land on one minute, and the thumb was not made smaller.
+
+The overworld still takes 25% of the budget. The director takes any whole minute in that range. It does not round to a multiple of 5. The maze the player walks is 20 rooms at every minute from 10 to 30, fresh and after that 25%, because the 1.8 scale already passes the cap of 20 at 10 minutes. The plan underneath grows by 2 rooms per extra minute, then the scale and the cap flatten it. The cap and the director were left as they are.
+
+| Minutes | Overworld | Maze rooms |
+| --- | --- | --- |
+| 10–14 | 4×3 | 20 |
+| 15–19 | 5×3 | 20 |
+| 20–24 | 5×4 | 20 |
+| 25–29 | 6×4 | 20 |
+| 30 | 6×5 | 20 |
+
+Every minute from 10 to 30 misses the ±15% window. The dungeon finishes near 11 minutes at all of them. Ten minutes is mean 11.14, with 406 of 1000 inside. Seventeen minutes is mean 11.07, with 68 inside. Thirty minutes is mean 11.23, with none inside. From 20 minutes on, none of the 1000 runs sit inside the window. The boss, the exit, and the maiden still end every run. The thresholds were not changed. Raising the cap of 20 would lengthen the long budgets. Putting the scale back to 1 would shorten them. Neither is applied.
+
+This was not played on a phone. Pick 10, 17, and 30 and check the label, the overworld size, and that the dungeon is 20 rooms. A full 17-minute run and a full 30-minute run were not timed on a device. The dungeon simulator puts both near 11 minutes before the overworld walk.

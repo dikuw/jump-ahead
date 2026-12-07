@@ -10,9 +10,6 @@ import { mixSeed, mulberry32 } from '../engine/rng.js';
 /** @typedef {'grass' | 'desert' | 'mountain'} Biome */
 /** @typedef {'bear' | 'lizard' | 'spider'} EnemyKind */
 
-/** Five minutes is grass and mountain. Ten minutes and up add desert. */
-export const DESERT_MIN_BUDGET = 10;
-
 /** Mostly the first floor tile. The other two split what is left. */
 export const FLOOR_MAIN = 0.74;
 
@@ -104,7 +101,7 @@ export function biomeSpawnChance(biome, kind) {
 
 /**
  * Grass on the start and its up, left, and right neighbors. Mountain on a
- * farthest screen. Desert, from 10 minutes up, at least 2 from both.
+ * farthest screen. Desert is at least 2 from both. Every run uses all three.
  * Every other screen takes the nearest seed. Ties use the run seed.
  * @param {number} seed
  * @param {number} width
@@ -131,28 +128,27 @@ export function assignBiomes(seed, width, height, start, budgetMinutes) {
     { biome: 'grass', at: start },
     { biome: 'mountain', at: mountain },
   ];
-  if (budgetMinutes >= DESERT_MIN_BUDGET) {
-    const away = cells.filter(
-      (cell) =>
-        manhattan(cell, start) >= 2 &&
-        manhattan(cell, mountain) >= 2 &&
-        !(cell.col === start.col && cell.row === start.row) &&
-        !(cell.col === mountain.col && cell.row === mountain.row),
-    );
-    const desertPool =
-      away.length > 0
-        ? away
-        : farthestFromBoth(
-            cells.filter(
-              (cell) =>
-                !(cell.col === start.col && cell.row === start.row) &&
-                !(cell.col === mountain.col && cell.row === mountain.row),
-            ),
-            start,
-            mountain,
-          );
-    origins.push({ biome: 'desert', at: pick(seed, 'biome-desert', desertPool) });
-  }
+  const away = cells.filter(
+    (cell) =>
+      manhattan(cell, start) >= 2 &&
+      manhattan(cell, mountain) >= 2 &&
+      !(cell.col === start.col && cell.row === start.row) &&
+      !(cell.col === mountain.col && cell.row === mountain.row),
+  );
+  const desertPool =
+    away.length > 0
+      ? away
+      : farthestFromBoth(
+          cells.filter(
+            (cell) =>
+              !(cell.col === start.col && cell.row === start.row) &&
+              !(cell.col === mountain.col && cell.row === mountain.row),
+          ),
+          start,
+          mountain,
+        );
+  origins.push({ biome: 'desert', at: pick(seed, 'biome-desert', desertPool) });
+  void budgetMinutes;
   /** @type {Record<string, Biome>} */
   const out = {};
   for (const cell of cells) {

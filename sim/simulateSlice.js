@@ -35,7 +35,7 @@ import { WALK_MINUTES, buildMaze, layoutFault } from '../game/maze.js';
 
 const RUNS = 1000;
 const SIGMA = 0.15;
-const BUDGETS = [5, 10, 15, 20, 25, 30];
+const BUDGETS = Array.from({ length: 21 }, (_, index) => 10 + index);
 
 /**
  * @param {() => number} rng

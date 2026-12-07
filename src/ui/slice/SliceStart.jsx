@@ -3,7 +3,7 @@ import { PanResponder, PixelRatio, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { palette } from '../../../content/palette.js';
-import { TILE } from '../../../game/constants.js';
+import { SLICE_BUDGET_DEFAULT, TILE, budgetFromTrack } from '../../../game/constants.js';
 import { styles } from '../styles.js';
 import { BUDGET_STEPS } from './resume.js';
 import { TileImage, spriteSource } from './sprites.jsx';
@@ -17,7 +17,7 @@ const THUMB = 48;
  * @param {{ onStart: (minutes: number) => void }} props
  */
 export function SliceStart({ onStart }) {
-  const [minutes, setMinutes] = useState(10);
+  const [minutes, setMinutes] = useState(SLICE_BUDGET_DEFAULT);
   const pixelRatio = PixelRatio.get();
   const heroSize = (TILE * HERO_SCALE) / pixelRatio;
 
@@ -52,7 +52,7 @@ export function SliceStart({ onStart }) {
 }
 
 /**
- * Five-minute steps from 5 to 30. The track is the touch target.
+ * Whole minutes from 10 to 30. The thumb stays 48 points.
  * @param {{ minutes: number, onChange: (minutes: number) => void }} props
  */
 function BudgetSlider({ minutes, onChange }) {
@@ -67,10 +67,10 @@ function BudgetSlider({ minutes, onChange }) {
       onPanResponderTerminationRequest: () => false,
       onShouldBlockNativeResponder: () => true,
       onPanResponderGrant: (event) => {
-        onChangeRef.current(minutesFromX(event.nativeEvent.locationX, widthRef.current));
+        onChangeRef.current(budgetFromTrack(event.nativeEvent.locationX, widthRef.current, THUMB));
       },
       onPanResponderMove: (event) => {
-        onChangeRef.current(minutesFromX(event.nativeEvent.locationX, widthRef.current));
+        onChangeRef.current(budgetFromTrack(event.nativeEvent.locationX, widthRef.current, THUMB));
       },
     }),
   ).current;
@@ -106,15 +106,4 @@ function BudgetSlider({ minutes, onChange }) {
       />
     </View>
   );
-}
-
-/**
- * @param {number} x
- * @param {number} width
- */
-function minutesFromX(x, width) {
-  if (!(width > 0)) return 10;
-  const ratio = Math.min(1, Math.max(0, x / width));
-  const index = Math.round(ratio * (BUDGET_STEPS.length - 1));
-  return BUDGET_STEPS[index] ?? 10;
 }

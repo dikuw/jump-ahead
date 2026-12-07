@@ -7,15 +7,15 @@
 
 import { isSolid } from '../content/tiles.js';
 import { bearSpawns } from '../game/bear.js';
-import { BIOME_LOOK, DESERT_MIN_BUDGET, ENTRANCE_DISTANCE_SHARE, biomeSpawnChance } from '../game/biomes.js';
-import { COLS, OVERWORLD_GRIDS, ROWS } from '../game/constants.js';
+import { BIOME_LOOK, ENTRANCE_DISTANCE_SHARE, biomeSpawnChance } from '../game/biomes.js';
+import { COLS, ROWS, sliceBudgetSteps } from '../game/constants.js';
 import { lizardSpawns } from '../game/lizard.js';
 import { SPAWN_COL, SPAWN_ROW, generateOverworld } from '../game/overworld.js';
 import { TILES_PER_SECOND } from '../game/sliceHero.js';
 import { spiderSpawns } from '../game/spider.js';
 
 const SEEDS = 1000;
-const BUDGETS = Object.keys(OVERWORLD_GRIDS).map((key) => Number(key));
+const BUDGETS = sliceBudgetSteps();
 
 /** @type {string[]} */
 const failures = [];
@@ -182,13 +182,8 @@ function biomeFault(world, budget) {
   for (const line of world.screens) {
     for (const screen of line) present.add(screen.biome);
   }
-  if (budget < DESERT_MIN_BUDGET) {
-    if (present.has('desert')) return 'a 5 minute world has desert';
-    if (!present.has('grass') || !present.has('mountain')) return 'a 5 minute world is missing grass or mountain';
-    return null;
-  }
   if (!present.has('grass') || !present.has('desert') || !present.has('mountain')) {
-    return `biomes are ${[...present].join(', ')}`;
+    return `${budget} min biomes are ${[...present].join(', ')}`;
   }
   return null;
 }
