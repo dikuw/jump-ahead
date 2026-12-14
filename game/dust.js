@@ -64,11 +64,12 @@ export function dustLimit(kind) {
  */
 export function makeDust(enemy, kind) {
   const count = dustCount(kind);
-  const id = enemy.id ?? kind;
+  const sourceId = enemy.id ?? kind;
+  const id = `${kind}:${sourceId}`;
   const facing = enemy.facing ?? 'down';
   const frame = frameAtDeath(enemy, kind);
   const colors = dustColors(kind, facing, frame);
-  const rng = mulberry32(mixSeed(0, `dust:${id}`));
+  const rng = mulberry32(mixSeed(0, `dust:${kind}:${sourceId}`));
   /** @type {DustMote[]} */
   const motes = [];
   for (let index = 0; index < count; index += 1) {

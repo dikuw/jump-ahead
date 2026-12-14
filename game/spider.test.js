@@ -224,6 +224,17 @@ test('a sword hit during recovery kills the spider', () => {
   assert.equal(frameAtDeath({ walk: SPIDER_FRAME_SECONDS, phase: 'leap' }, 'spider'), 1);
   const dust = makeDust({ x: 0, y: 0, id: 'spider', facing: 'down', walk: 0, phase: 'idle' }, 'spider');
   assert.deepEqual(dust.motes.map((mote) => mote.color).slice(0, 2), ['#343448', '#646484']);
+  const lizardDust = makeDust({ x: 0, y: 0, id: '2,0' }, 'lizard');
+  const spiderDust = makeDust({ x: 16, y: 0, id: '2,0' }, 'spider');
+  assert.notEqual(lizardDust.id, spiderDust.id);
+  const keys = new Set();
+  for (const cloud of [lizardDust, spiderDust]) {
+    for (const mote of cloud.motes) {
+      const key = `dust-0-${cloud.kind}-${cloud.id}-${mote.index}`;
+      assert.equal(keys.has(key), false, key);
+      keys.add(key);
+    }
+  }
 });
 
 test('killed spiders stay dead across a screen change and a resume', () => {

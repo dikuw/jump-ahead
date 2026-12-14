@@ -510,14 +510,14 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
                 />
               </View>
             ) : null}
-            {(state.dust ?? []).flatMap((cloud) =>
+            {(state.dust ?? []).flatMap((cloud, cloudIndex) =>
               cloud.motes.map((mote) => {
                 if (!moteVisible(cloud, mote)) return null;
                 const place = motePlace(cloud, mote);
                 const pixel = Math.round((tilePoints / 16) * pixelRatio) / pixelRatio;
                 return (
                   <View
-                    key={`dust-${cloud.id}-${mote.index}`}
+                    key={`dust-${cloudIndex}-${cloud.kind}-${cloud.id}-${mote.index}`}
                     pointerEvents="none"
                     style={{
                       position: 'absolute',
