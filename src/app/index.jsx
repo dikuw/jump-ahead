@@ -22,6 +22,7 @@ export default function App() {
   const [sliceChecking, setSliceChecking] = useState(true);
   const [resume, setResume] = useState(/** @type {Record<string, any> | null} */ (null));
   const [handoff, setHandoff] = useState(/** @type {Record<string, any> | null} */ (null));
+  const [returned, setReturned] = useState(/** @type {Record<string, any> | null} */ (null));
 
   const refresh = useCallback(async () => {
     const runs = await loadRuns();
@@ -63,6 +64,7 @@ export default function App() {
               setSliceBudget(null);
               setResume(null);
               setHandoff(null);
+              setReturned(null);
               setSliceChecking(true);
               refresh();
             }}
@@ -92,6 +94,7 @@ export default function App() {
         setSliceBudget(null);
         setResume(null);
         setHandoff(null);
+        setReturned(null);
         setSliceLog(null);
         setSliceChecking(false);
       });
@@ -104,6 +107,10 @@ export default function App() {
             resume={launch === 'dungeon' ? resume : null}
             handoff={handoff}
             onQuit={quit}
+            onLeave={(next) => {
+              setHandoff(null);
+              setReturned(next);
+            }}
             onFinish={(nextLog) => {
               setSliceLog(nextLog);
               refresh();
@@ -116,10 +123,11 @@ export default function App() {
       <View style={{ flex: 1, backgroundColor: '#141311' }}>
         <OverworldScreen
           budget={sliceBudget}
-          resume={launch === 'overworld' ? resume : null}
+          resume={returned ?? (launch === 'overworld' ? resume : null)}
           onQuit={quit}
           onEnter={(next) => {
             setResume(null);
+            setReturned(null);
             setHandoff(next);
           }}
         />

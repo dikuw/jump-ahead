@@ -40,6 +40,11 @@ for (const budget of BUDGETS) {
     if (biomes) failures.push(`${budget} min seed ${seed}  ${biomes}`);
     const distance = entranceFault(world);
     if (distance) failures.push(`${budget} min seed ${seed}  ${distance}`);
+    const gate = gateFault(world);
+    if (gate) failures.push(`${budget} min seed ${seed}  ${gate}`);
+    if (!canReachGate(world)) {
+      failures.push(`${budget} min seed ${seed}  gate is not reachable from the spawn`);
+    }
     const spawn = spawnFault(world);
     if (spawn) failures.push(`${budget} min seed ${seed}  ${spawn}`);
     const crowded = blockFault(world);
@@ -252,7 +257,16 @@ function blockFault(world) {
       let count = 0;
       for (let row = 1; row < ROWS - 1; row += 1) {
         for (let col = 1; col < COLS - 1; col += 1) {
-          if (isSolid(screen.tiles[row]?.[col])) count += 1;
+          if (
+          world.gate &&
+          screen.col === world.gate.screenCol &&
+          screen.row === world.gate.screenRow &&
+          col === world.gate.col &&
+          row === world.gate.row
+        ) {
+          continue;
+        }
+        if (isSolid(screen.tiles[row]?.[col])) count += 1;
         }
       }
       const cap = Math.floor((COLS - 2) * (ROWS - 2) * BIOME_LOOK[screen.biome].blockShare);
@@ -407,6 +421,62 @@ function gapsJoined(screen, man) {
  */
 function canReachEntrance(world) {
   return shortestTiles(world) != null;
+}
+
+/**
+ * The tile under the locked gate. The door itself is solid until the key opens it.
+ * @param {import('../game/overworld.js').Overworld} world
+ */
+function canReachGate(world) {
+  return (
+    distanceTo(
+      world,
+      { c: world.spawn.col, r: world.spawn.row, sc: world.start.col, sr: world.start.row },
+      {
+        c: world.gate.col,
+        r: world.gate.row + 1,
+        sc: world.gate.screenCol,
+        sr: world.gate.screenRow,
+      },
+    ) != null
+  );
+}
+
+/**
+ * @param {import('../game/overworld.js').Overworld} world
+ * @returns {string | null}
+ */
+function gateFault(world) {
+  if (
+    world.gate.screenCol === world.entrance.screenCol &&
+    world.gate.screenRow === world.entrance.screenRow
+  ) {
+    return 'the gate shares the dungeon 1 screen';
+  }
+  const screen = world.screens[world.gate.screenRow]?.[world.gate.screenCol];
+  if (!screen) return 'gate screen is missing';
+  if (screen.biome !== 'mountain') return `gate is on ${screen.biome}`;
+  if (screen.tiles[world.gate.row]?.[world.gate.col] !== 'doorLocked') return 'the gate is not a locked door';
+  const below = screen.tiles[world.gate.row + 1]?.[world.gate.col];
+  if (below == null || isSolid(below)) return 'the tile under the gate is blocked';
+  const rock = BIOME_LOOK.mountain.entranceRock;
+  const framed =
+    screen.tiles[world.gate.row]?.[world.gate.col - 1] === rock &&
+    screen.tiles[world.gate.row]?.[world.gate.col + 1] === rock &&
+    screen.tiles[world.gate.row - 1]?.[world.gate.col] === rock;
+  if (!framed) return 'the gate is not framed by mountain boulders';
+  let far = 0;
+  for (let row = 0; row < world.height; row += 1) {
+    for (let col = 0; col < world.width; col += 1) {
+      const away = Math.abs(col - world.start.col) + Math.abs(row - world.start.row);
+      if (world.screens[row]?.[col]?.biome === 'mountain' && away > far) far = away;
+    }
+  }
+  const dist =
+    Math.abs(world.gate.screenCol - world.start.col) + Math.abs(world.gate.screenRow - world.start.row);
+  const need = Math.ceil(ENTRANCE_DISTANCE_SHARE * far);
+  if (dist >= need || dist === far) return null;
+  return `gate distance ${dist} is under ${need} and is not the farthest mountain`;
 }
 
 /**

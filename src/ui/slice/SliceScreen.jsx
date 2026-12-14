@@ -17,7 +17,9 @@ import { normalize } from '../../../game/input.js';
 import { motePlace, moteVisible } from '../../../game/dust.js';
 import { HERO_FLASH_SECONDS } from '../../../game/heroDeath.js';
 import { MAIDEN_COL, MAIDEN_FRAME_SECONDS, MAIDEN_ROW } from '../../../game/maiden.js';
+import { buildSmallMaze, dungeon1RoomCount } from '../../../game/dungeon1.js';
 import { buildMaze } from '../../../game/maze.js';
+import { OVERWORLD_SHARE } from '../../../game/overworld.js';
 import {
   MAP_PANEL,
   MAP_PANEL_EDGE,
@@ -87,9 +89,10 @@ const SWORD_SWING = {
  *   onFinish: (log: object) => void,
  *   resume?: Record<string, any> | null,
  *   handoff?: Record<string, any> | null,
+ *   onLeave?: (next: object) => void,
  * }} props
  */
-export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff = null }) {
+export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff = null, onLeave = null }) {
   const { width, height } = useWindowDimensions();
   const pixelRatio = PixelRatio.get();
   const scale = playfieldScale(Math.round(width * pixelRatio));
@@ -118,7 +121,13 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
           ? resume.maxHearts
           : undefined,
       heartOverworld: handoff ? handoff.heartOverworld === true : resume ? resume.heartOverworld === true : false,
-      heartDungeon: resume ? resume.heartDungeon === true : false,
+      heartDungeon: handoff
+        ? handoff.dungeon === 1
+          ? handoff.dungeon1?.heartDungeon === true
+          : handoff.heartDungeon === true
+        : resume
+          ? resume.heartDungeon === true
+          : false,
       potions: handoff ? handoff.potions : resume ? resume.potions : undefined,
       potionsUsed: handoff ? handoff.potionsUsed : resume ? resume.potionsUsed : undefined,
       potionsFound: resume ? resume.potionsFound : undefined,
@@ -131,17 +140,25 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       damageTaken: resume ? resume.damageTaken : undefined,
       wrapUp: handoff ? handoff.forceFinale === true : resume ? resume.wrapUp === true : false,
       wrapPending: resume ? resume.wrapPending === true : false,
-      cleared: resume ? resume.cleared : undefined,
-      visited: resume ? resume.visited : undefined,
-      openedChests: resume ? resume.openedChests : undefined,
-      hasKey: resume ? resume.hasKey === true : false,
+      cleared: handoff?.dungeon === 1 ? handoff.dungeon1?.cleared : resume ? resume.cleared : undefined,
+      visited: handoff?.dungeon === 1 ? handoff.dungeon1?.visited : resume ? resume.visited : undefined,
+      openedChests: handoff?.dungeon === 1 ? handoff.dungeon1?.openedChests : resume ? resume.openedChests : undefined,
+      hasKey: handoff ? handoff.hasKey === true : resume ? resume.hasKey === true : false,
+      gateKey: handoff ? handoff.gateKey === true : resume ? resume.gateKey === true : false,
+      swordPickupTaken: handoff?.dungeon === 1
+        ? handoff.dungeon1?.swordTaken === true
+        : resume?.swordPickupTaken === true,
       swordLevel:
         handoff && typeof handoff.swordLevel === 'number'
           ? handoff.swordLevel
           : resume && typeof resume.swordLevel === 'number'
             ? resume.swordLevel
             : 1,
-      keyChestOpened: resume ? resume.keyChestOpened === true : false,
+      keyChestOpened: handoff?.dungeon === 1
+        ? handoff.dungeon1?.chestOpened === true
+        : resume
+          ? resume.keyChestOpened === true
+          : false,
       bossDoorUnlocked: resume ? resume.bossDoorUnlocked === true : false,
       doorUnlock:
         resume && (resume.doorUnlock === 'key' || resume.doorUnlock === 'wrap_it_up') ? resume.doorUnlock : null,
@@ -206,8 +223,28 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
         : null,
   );
   const steelFoundRef = useRef(
-    resume && typeof resume.steelFoundMinutes === 'number' ? resume.steelFoundMinutes : null,
+    handoff && typeof handoff.steelFoundMinutes === 'number'
+      ? handoff.steelFoundMinutes
+      : resume && typeof resume.steelFoundMinutes === 'number'
+        ? resume.steelFoundMinutes
+        : null,
   );
+  const dungeonLogRef = useRef({
+    enteredAt:
+      handoff?.dungeon === 1
+        ? /** @type {number} */ (handoff.activeMinutes)
+        : handoff?.dungeon1EnteredAt ?? resume?.dungeon1EnteredAt ?? null,
+    clearedAt: handoff?.dungeon1ClearedAt ?? resume?.dungeon1ClearedAt ?? null,
+    gateAt: handoff?.gateUnlockedAt ?? resume?.gateUnlockedAt ?? null,
+    rooms1:
+      handoff?.dungeon === 1
+        ? opened.maze.count
+        : handoff?.dungeon1?.rooms ?? resume?.dungeon1?.rooms ?? null,
+    rooms2: handoff?.dungeon === 2 || resume?.dungeon === 2 ? opened.maze.count : handoff?.dungeon2Rooms ?? null,
+  });
+  const leftOnceRef = useRef(false);
+  const onLeaveRef = useRef(onLeave);
+  onLeaveRef.current = onLeave;
   const overworldLogRef = useRef({
     seconds: handoff ? /** @type {number} */ (handoff.overworldSeconds) : 0,
     screens: handoff ? /** @type {number} */ (handoff.overworldScreensVisited) : 0,
@@ -449,6 +486,11 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
           ironFoundRef.current == null ? null : Math.round(ironFoundRef.current * 60),
         steel_sword_found_seconds:
           steelFoundRef.current == null ? null : Math.round(steelFoundRef.current * 60),
+        dungeon1_entered_at: dungeonLogRef.current.enteredAt,
+        dungeon1_cleared_at: dungeonLogRef.current.clearedAt,
+        gate_unlocked_at: dungeonLogRef.current.gateAt,
+        dungeon1_rooms: dungeonLogRef.current.rooms1,
+        dungeon2_rooms: dungeonLogRef.current.rooms2,
         rooms_total: worldRef.current.maze?.count ?? 0,
         rooms_visited: (worldRef.current.visited ?? []).filter((id) => {
           const kind = worldRef.current.maze?.rooms[id]?.kind;
@@ -565,6 +607,59 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
         }
         events.push(...result.events);
       });
+      if (worldRef.current.leftDungeon && !leftOnceRef.current) {
+        leftOnceRef.current = true;
+        const back = handoff?.returnSpot ?? null;
+        const current = worldRef.current;
+        const snap = snapshotRef.current();
+        onLeaveRef.current?.({
+          live: true,
+          mode: 'overworld',
+          version: SLICE_RESUME_VERSION,
+          seed: opened.seed,
+          budget,
+          startedAt: opened.startedAt,
+          hearts: current.hero.hp,
+          maxHearts: current.maxHearts ?? START_HEARTS,
+          heartOverworld: current.heartOverworld === true,
+          heartDungeon: current.heartDungeon === true,
+          potions: current.potions ?? 0,
+          potionsUsed: current.potionsUsed ?? 0,
+          swordLevel: current.swordLevel ?? 1,
+          ironChestOpened: false,
+          ironFoundMinutes: ironFoundRef.current,
+          steelFoundMinutes: steelFoundRef.current,
+          gateKey: current.gateKey === true,
+          gateUnlocked: handoff?.gateUnlocked === true,
+          gateUnlockedAt: dungeonLogRef.current.gateAt,
+          screenCol: back?.screenCol ?? handoff?.screenCol,
+          screenRow: back?.screenRow ?? handoff?.screenRow,
+          entryX: back?.x ?? handoff?.entryX,
+          entryY: back?.y ?? handoff?.entryY,
+          facing: back?.facing ?? 'up',
+          activeMinutes: snap.activeMinutes,
+          pausedMinutes: snap.pausedMinutes,
+          wrapUp: false,
+          screensVisited: handoff?.screensVisited ?? [],
+          bearsKilled: handoff?.bearsKilled ?? [],
+          lizardsKilled: handoff?.lizardsKilled ?? [],
+          spidersKilled: handoff?.spidersKilled ?? [],
+          dungeon1EnteredAt: dungeonLogRef.current.enteredAt,
+          dungeon1ClearedAt: dungeonLogRef.current.clearedAt,
+          dungeon1: {
+            seed: opened.seed,
+            rooms: opened.maze.count,
+            chestOpened: current.keyChestOpened === true,
+            cleared: (current.cleared ?? []).slice(),
+            visited: (current.visited ?? []).slice(),
+            openedChests: (current.openedChests ?? []).slice(),
+            swordTaken: current.swordPickupTaken === true,
+            exitOpen: current.keyChestOpened === true,
+            heartDungeon: current.heartDungeon === true,
+            clearedAt: dungeonLogRef.current.clearedAt,
+          },
+        });
+      }
       if (scheduleNextRoom()) changed = true;
       if (changed) setWorld(worldRef.current);
       holdClockRef.current(worldRef.current.note != null && worldRef.current.phase === 'play');
@@ -589,6 +684,16 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
         }
         if (event && typeof event === 'object' && event.type === 'sword_found' && event.which === 'steel' && steelFoundRef.current == null) {
           steelFoundRef.current = snapshotRef.current().activeMinutes;
+        }
+        if (event && typeof event === 'object' && event.type === 'sword_found' && event.which === 'iron' && ironFoundRef.current == null) {
+          ironFoundRef.current = snapshotRef.current().activeMinutes;
+        }
+        if (
+          worldRef.current.maze?.small &&
+          worldRef.current.keyChestOpened === true &&
+          dungeonLogRef.current.clearedAt == null
+        ) {
+          dungeonLogRef.current.clearedAt = snapshotRef.current().activeMinutes;
         }
         const sound = soundIdFor(event);
         if (sound) playSound(sound);
@@ -746,6 +851,27 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       openedChests: (current.openedChests ?? []).slice(),
       wardenHp: current.savedBossHp ?? null,
       hasKey: current.hasKey === true,
+      gateKey: current.gateKey === true,
+      swordPickupTaken: current.swordPickupTaken === true,
+      dungeon: opened.maze.small ? 1 : 2,
+      dungeon1EnteredAt: dungeonLogRef.current.enteredAt,
+      dungeon1ClearedAt: dungeonLogRef.current.clearedAt,
+      gateUnlockedAt: dungeonLogRef.current.gateAt,
+      dungeon1: opened.maze.small
+        ? {
+            seed: opened.seed,
+            rooms: opened.maze.count,
+            chestOpened: current.keyChestOpened === true,
+            cleared: (current.cleared ?? []).slice(),
+            visited: (current.visited ?? []).slice(),
+            openedChests: (current.openedChests ?? []).slice(),
+            swordTaken: current.swordPickupTaken === true,
+            exitOpen: current.keyChestOpened === true,
+            heartDungeon: current.heartDungeon === true,
+            clearedAt: dungeonLogRef.current.clearedAt,
+          }
+        : handoff?.dungeon1 ?? resume?.dungeon1 ?? null,
+      dungeon2Rooms: opened.maze.small ? dungeonLogRef.current.rooms2 : opened.maze.count,
       keyChestOpened: current.keyChestOpened === true,
       bossDoorUnlocked: current.bossDoorUnlocked === true,
       doorUnlock: current.doorUnlock ?? null,
@@ -972,6 +1098,24 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
               />
             ) : null,
           )}
+          {world.maze?.sword && !world.swordPickupTaken && world.mazeId === world.maze.sword.roomId ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: world.maze.sword.col * tilePoints,
+                top: world.maze.sword.row * tilePoints,
+              }}>
+              <TileImage
+                source={
+                  world.maze.sword.level >= 3
+                    ? require('../../../assets/sprites/item_sword_3.png')
+                    : require('../../../assets/sprites/item_sword_2.png')
+                }
+                size={tilePoints}
+              />
+            </View>
+          ) : null}
           {heartSpot && !world.heartDungeon && world.mazeId === heartSpot.roomId ? (
             <View
               pointerEvents="none"
@@ -1319,6 +1463,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
         maxHp={world.maxHearts ?? START_HEARTS}
         potions={world.potions ?? 0}
         hasKey={world.hasKey === true}
+        gateKey={world.gateKey === true}
         scale={scale}
         borderWidth={mapSprite}
         onClose={closeItems}
@@ -1465,6 +1610,23 @@ function sessionFromMaze(maze, mazeId, seed, startedAt, entryElapsed, entryPace)
 function openingSession(budget, resume, handoff) {
   if (handoff) {
     const director = /** @type {import('../../../engine/director.js').RunState} */ (handoff.director);
+    if (handoff.dungeon === 1) {
+      const stored = handoff.dungeon1?.rooms;
+      const rooms =
+        typeof stored === 'number'
+          ? stored
+          : dungeon1RoomCount(Math.max(0, budget - director.elapsedMinutes));
+      const maze = buildSmallMaze(/** @type {number} */ (handoff.seed), rooms);
+      const mazeId = handoff.forceFinale === true ? maze.specialId : maze.startId;
+      return sessionFromMaze(
+        maze,
+        mazeId,
+        /** @type {number} */ (handoff.seed),
+        /** @type {string} */ (handoff.startedAt),
+        director.elapsedMinutes,
+        director.paceFactor,
+      );
+    }
     const maze = buildMaze(director);
     const mazeId = handoff.forceFinale === true ? maze.anteId : maze.startId;
     return sessionFromMaze(
@@ -1477,6 +1639,22 @@ function openingSession(budget, resume, handoff) {
     );
   }
   if (resume) {
+    if (resume.dungeon === 1) {
+      const stored = resume.dungeon1?.rooms;
+      const rooms =
+        typeof stored === 'number'
+          ? stored
+          : dungeon1RoomCount(Math.max(0, budget * (1 - OVERWORLD_SHARE)));
+      const maze = buildSmallMaze(/** @type {number} */ (resume.seed), rooms);
+      return sessionFromMaze(
+        maze,
+        /** @type {string} */ (resume.mazeId),
+        /** @type {number} */ (resume.seed),
+        /** @type {string} */ (resume.startedAt),
+        /** @type {number} */ (resume.mazeElapsed),
+        /** @type {number} */ (resume.mazePace),
+      );
+    }
     const maze = buildMaze({
       budgetMinutes: /** @type {number} */ (resume.budget),
       seed: /** @type {number} */ (resume.seed),

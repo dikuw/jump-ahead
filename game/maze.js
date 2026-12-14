@@ -124,8 +124,12 @@ const STANDABLE = new Set(['floor', 'entry', 'door', 'monk', 'boss']);
  *   maidenId: string,
  *   bossDir: string,
  *   pathIds: string[],
- *   heart: { roomId: string, col: number, row: number, fallback: boolean, relaxed: boolean },
+ *   heart: DungeonHeart | null,
+ *   sword: { roomId: string, col: number, row: number, level: number } | null,
+ *   exitDoor: { col: number, row: number } | null,
+ *   small: boolean,
  * }} Maze
+ * @typedef {{ roomId: string, col: number, row: number, fallback: boolean, relaxed: boolean }} DungeonHeart
  */
 
 /**
@@ -195,9 +199,39 @@ export function buildMaze(runState) {
       extraChest: size.extraChest,
       added: size.added,
     };
-    return { ...built, heart: placeDungeonHeart(/** @type {Maze} */ (built)) };
+    return {
+      ...built,
+      heart: null,
+      sword: floorSwordSpot(/** @type {Maze} */ (built), 3),
+      exitDoor: null,
+      small: false,
+    };
   }
   throw new Error(`Maze did not grow (${size.rooms} rooms, seed ${runState.seed}): ${last}`);
+}
+
+/**
+ * A floor tile beside the key chest. Walking onto it raises the sword.
+ * The chest tile and the doors are left alone.
+ * @param {Maze} maze
+ * @param {number} level
+ * @returns {Maze['sword']}
+ */
+export function floorSwordSpot(maze, level) {
+  const room = maze.rooms[maze.specialId];
+  const chest = roomByName('chest').chests[0];
+  if (!room || !chest) return null;
+  const grid = paintedGrid('chest', Object.keys(room.links));
+  /** @type {{ col: number, row: number }[]} */
+  const beside = [
+    { col: chest.col + 1, row: chest.row },
+    { col: chest.col - 1, row: chest.row },
+    { col: chest.col, row: chest.row + 1 },
+    { col: chest.col, row: chest.row - 1 },
+  ].filter((spot) => grid[spot.row]?.[spot.col] === 'floor');
+  const rng = mulberry32(mixSeed(maze.seed >>> 0, `sword:${level}:${maze.attempt}`));
+  const spot = beside[Math.floor(rng() * beside.length)] ?? { col: chest.col + 1, row: chest.row };
+  return { roomId: room.id, col: spot.col, row: spot.row, level };
 }
 
 /**
@@ -452,7 +486,7 @@ function connected(maze, cells) {
 /**
  * @param {() => number} rng
  * @param {number} n
- * @returns {Omit<Maze, 'seed' | 'budgetMinutes' | 'entryElapsed' | 'entryPace' | 'extraChest' | 'added' | 'heart'> | { error: string }}
+ * @returns {Omit<Maze, 'seed' | 'budgetMinutes' | 'entryElapsed' | 'entryPace' | 'extraChest' | 'added' | 'heart' | 'sword' | 'exitDoor' | 'small'> | { error: string }}
  */
 function grow(rng, n) {
   /** @type {{ x: number, y: number }[]} */
@@ -777,7 +811,7 @@ function grow(rng, n) {
  * the template props. `fallback` is the farthest-room case. `relaxed` means
  * no tile was two steps clear of those, so a plain floor tile was used.
  * @param {Maze} maze
- * @returns {Maze['heart']}
+ * @returns {DungeonHeart}
  */
 export function placeDungeonHeart(maze) {
   const rng = mulberry32(mixSeed(maze.seed >>> 0, `dungeon-heart:${maze.attempt}`));

@@ -10,7 +10,8 @@
 
 import { INTERACT_MESSAGES } from '../content/interactMessages.js';
 import { isSolid } from '../content/tiles.js';
-import { IRON_SWORD_LINE, raiseSword, swordHitDamage } from './sword.js';
+import { LOCKED_DOOR_LINE, DOOR_OPENS_LINE } from './sliceWorld.js';
+import { swordHitDamage } from './sword.js';
 import { nextSliceBeat } from '../content/sliceBeats.js';
 import { createRunState, recordBeat } from '../engine/director.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
@@ -71,6 +72,7 @@ export const SPAWN_ROW = 10;
  *   tiles: string[][],
  *   gaps: Gaps,
  *   entrance: { col: number, row: number } | null,
+ *   gate: { col: number, row: number } | null,
  * }} OverworldScreen
  * @typedef {{
  *   width: number,
@@ -79,6 +81,7 @@ export const SPAWN_ROW = 10;
  *   start: { col: number, row: number },
  *   spawn: { col: number, row: number },
  *   entrance: { screenCol: number, screenRow: number, col: number, row: number },
+ *   gate: { screenCol: number, screenRow: number, col: number, row: number },
  *   ironChest: { screenCol: number, screenRow: number, col: number, row: number } | null,
  *   heart: { screenCol: number, screenRow: number, col: number, row: number } | null,
  *   oldMan: { col: number, row: number } | null,
@@ -91,6 +94,9 @@ export const SPAWN_ROW = 10;
  *   potionsUsed: number,
  *   entry: { x: number, y: number, facing: Facing },
  *   enteredDungeon: boolean,
+ *   dungeonEntered: 0 | 1 | 2,
+ *   gateKey: boolean,
+ *   gateUnlocked: boolean,
  *   swordLevel: number,
  *   ironChestOpened: boolean,
  *   maxHearts: number,
@@ -151,6 +157,7 @@ export function generateOverworld(seed, budgetMinutes) {
   const start = startScreen(grid.width, grid.height);
   const biomes = assignBiomes(seed, grid.width, grid.height, start, budgetMinutes);
   const entranceAt = pickEntranceScreen(seed, grid.width, grid.height, start, biomes);
+  const gateAt = pickGateScreen(seed, grid.width, grid.height, start, biomes);
   /** @type {OverworldScreen[][]} */
   const screens = [];
   for (let row = 0; row < grid.height; row += 1) {
@@ -160,7 +167,8 @@ export function generateOverworld(seed, budgetMinutes) {
       const biome = biomes[`${col},${row}`];
       if (!biome) throw new Error(`No biome for screen ${col},${row}`);
       const cave = col === entranceAt.col && row === entranceAt.row;
-      line.push(makeScreen(seed, col, row, grid.width, grid.height, cave, biome));
+      const gate = col === gateAt.col && row === gateAt.row;
+      line.push(makeScreen(seed, col, row, grid.width, grid.height, cave, gate, biome));
     }
     screens.push(line);
   }
@@ -169,6 +177,8 @@ export function generateOverworld(seed, budgetMinutes) {
   clearSpawn(home.tiles, BIOME_LOOK.grass.floors[0]);
   const cave = findEntrance(screens);
   if (!cave) throw new Error('The overworld has no entrance');
+  const gate = findGate(screens);
+  if (!gate) throw new Error('The overworld has no gate');
   const world = {
     width: grid.width,
     height: grid.height,
@@ -176,20 +186,8 @@ export function generateOverworld(seed, budgetMinutes) {
     start,
     spawn: { col: SPAWN_COL, row: SPAWN_ROW },
     entrance: cave,
-    ironChest: placeIronChest(
-      {
-        width: grid.width,
-        height: grid.height,
-        screens,
-        start,
-        spawn: { col: SPAWN_COL, row: SPAWN_ROW },
-        entrance: cave,
-        ironChest: null,
-        heart: null,
-        oldMan: null,
-      },
-      seed,
-    ),
+    gate,
+    ironChest: null,
     heart: /** @type {Overworld['heart']} */ (null),
     oldMan: /** @type {Overworld['oldMan']} */ (null),
   };
@@ -215,6 +213,8 @@ export function generateOverworld(seed, budgetMinutes) {
  *   spidersKilled?: string[],
  *   swordLevel?: number,
  *   ironChestOpened?: boolean,
+ *   gateKey?: boolean,
+ *   gateUnlocked?: boolean,
  *   maxHearts?: number,
  *   heartOverworld?: boolean,
  * }} [options]
@@ -245,6 +245,9 @@ export function beginOverworld(world, options = {}) {
     potionsUsed: options.potionsUsed ?? 0,
     entry,
     enteredDungeon: false,
+    dungeonEntered: 0,
+    gateKey: options.gateKey === true,
+    gateUnlocked: options.gateUnlocked === true,
     swordLevel: options.swordLevel ?? 1,
     ironChestOpened: options.ironChestOpened === true,
     maxHearts: clampMaxHearts(options.maxHearts ?? START_HEARTS),
@@ -307,35 +310,46 @@ export function stepOverworld(world, state, input, dtSeconds) {
     events.push('swing');
     events.push({ type: 'sword_swing' });
   }
-  const ground = groundTiles(screen, world, state.ironChestOpened === true, state.screenCol, state.screenRow);
+  const ground = groundTiles(
+    screen,
+    world,
+    state.ironChestOpened === true,
+    state.screenCol,
+    state.screenRow,
+    state.gateUnlocked === true,
+  );
   const moved = slide(hero, input.move, dtSeconds, ground, screen.gaps);
   hero = moved.hero;
   if (moved.depart) {
     const shifted = shiftScreen(world, state, hero, moved.depart, potions, potionsUsed, dtSeconds);
     return { state: shifted, events };
   }
-  const faced = facedCell(hero);
-  const chest = world.ironChest;
+  const gate = world.gate;
   if (
     input.interact === true &&
-    state.ironChestOpened !== true &&
-    chest &&
-    chest.screenCol === state.screenCol &&
-    chest.screenRow === state.screenRow &&
-    faced.col === chest.col &&
-    faced.row === chest.row
+    state.gateUnlocked !== true &&
+    gate &&
+    gate.screenCol === state.screenCol &&
+    gate.screenRow === state.screenRow &&
+    nearCell(hero, gate)
   ) {
+    if (state.gateKey === true) {
+      return {
+        state: {
+          ...state,
+          hero,
+          potions,
+          potionsUsed,
+          gateKey: false,
+          gateUnlocked: true,
+          note: DOOR_OPENS_LINE,
+        },
+        events: [{ type: 'door_open' }],
+      };
+    }
     return {
-      state: {
-        ...state,
-        hero,
-        potions,
-        potionsUsed,
-        ironChestOpened: true,
-        swordLevel: raiseSword(state.swordLevel, 2),
-        note: IRON_SWORD_LINE,
-      },
-      events: [{ type: 'sword_found', which: 'iron' }],
+      state: { ...state, hero, potions, potionsUsed, note: LOCKED_DOOR_LINE },
+      events: [],
     };
   }
   const man = world.oldMan;
@@ -394,7 +408,13 @@ export function stepOverworld(world, state, input, dtSeconds) {
       events,
     };
   }
-  const enteredDungeon = groundTile(screen.tiles, hero.x, hero.y) === 'ow_entrance';
+  const onEntrance = groundTile(ground, hero.x, hero.y) === 'ow_entrance';
+  const onGate =
+    onEntrance &&
+    world.gate.screenCol === state.screenCol &&
+    world.gate.screenRow === state.screenRow;
+  const dungeonEntered = onGate ? 2 : onEntrance ? 1 : 0;
+  const enteredDungeon = dungeonEntered !== 0;
   if (
     hero === state.hero &&
     potions === state.potions &&
@@ -423,6 +443,7 @@ export function stepOverworld(world, state, input, dtSeconds) {
       maxHearts,
       heartOverworld,
       enteredDungeon,
+      dungeonEntered,
       bears: fought.bears,
       lizards: fought.lizards,
       spiders: fought.spiders,
@@ -524,21 +545,34 @@ function pickEntranceScreen(seed, width, height, start, biomes) {
 }
 
 /**
+ * A mountain screen at least 70% of the way to the farthest mountain, rounded up.
+ * If none qualifies, the farthest mountain screen. Ties use the seed.
  * @param {number} seed
- * @param {number} col
- * @param {number} row
  * @param {number} width
  * @param {number} height
- * @param {boolean} cave
- * @param {Biome} biome
- * @returns {OverworldScreen}
+ * @param {{ col: number, row: number }} start
+ * @param {Record<string, Biome>} biomes
  */
-function makeScreen(seed, col, row, width, height, cave, biome) {
-  for (let attempt = 0; attempt < RETRIES; attempt += 1) {
-    const built = tryScreen(seed, col, row, width, height, cave, biome, attempt);
-    if (built) return built;
+function pickGateScreen(seed, width, height, start, biomes) {
+  /** @type {{ col: number, row: number, dist: number }[]} */
+  const mountains = [];
+  let far = 0;
+  for (let row = 0; row < height; row += 1) {
+    for (let col = 0; col < width; col += 1) {
+      if (biomes[`${col},${row}`] !== 'mountain') continue;
+      const dist = Math.abs(col - start.col) + Math.abs(row - start.row);
+      if (dist > far) far = dist;
+      mountains.push({ col, row, dist });
+    }
   }
-  return fallbackScreen(seed, col, row, width, height, cave, biome);
+  const need = Math.ceil(ENTRANCE_DISTANCE_SHARE * far);
+  const qualified = mountains.filter((cell) => cell.dist >= need);
+  let pool = qualified;
+  if (pool.length === 0) pool = mountains.filter((cell) => cell.dist === far);
+  const rng = mulberry32(mixSeed(seed, 'gate-screen'));
+  const picked = pool[Math.floor(rng() * pool.length)];
+  if (!picked) throw new Error('The grid has no mountain screen for the gate');
+  return picked;
 }
 
 /**
@@ -548,28 +582,60 @@ function makeScreen(seed, col, row, width, height, cave, biome) {
  * @param {number} width
  * @param {number} height
  * @param {boolean} cave
+ * @param {boolean} gate
+ * @param {Biome} biome
+ * @returns {OverworldScreen}
+ */
+function makeScreen(seed, col, row, width, height, cave, gate, biome) {
+  for (let attempt = 0; attempt < RETRIES; attempt += 1) {
+    const built = tryScreen(seed, col, row, width, height, cave, gate, biome, attempt);
+    if (built) return built;
+  }
+  return fallbackScreen(seed, col, row, width, height, cave, gate, biome);
+}
+
+/**
+ * @param {number} seed
+ * @param {number} col
+ * @param {number} row
+ * @param {number} width
+ * @param {number} height
+ * @param {boolean} cave
+ * @param {boolean} gate
  * @param {Biome} biome
  * @param {number} attempt
  * @returns {OverworldScreen | null}
  */
-function tryScreen(seed, col, row, width, height, cave, biome, attempt) {
+function tryScreen(seed, col, row, width, height, cave, gate, biome, attempt) {
   const look = BIOME_LOOK[biome];
   const rng = mulberry32(mixSeed(seed, `ow:${col},${row}:${attempt}`));
   const tiles = paintFloor(rng, look);
   const gaps = paintBorder(tiles, seed, col, row, width, height, look);
-  const reserve = cave ? 3 : 0;
+  const reserve = cave || gate ? 3 : 0;
   paintWater(tiles, rng, reserve, look);
   if (look.cliffs) paintCliffs(tiles, rng, reserve, look);
   paintScatter(tiles, rng, reserve, look);
   if (look.paths) paintPaths(tiles, rng);
   /** @type {{ col: number, row: number } | null} */
-  let entrance = null;
-  if (cave) {
-    entrance = placeEntrance(tiles, rng, look.entranceRock);
-    if (!entrance) return null;
+  let mouth = null;
+  if (cave || gate) {
+    mouth = placeEntrance(tiles, rng, look.entranceRock);
+    if (!mouth) return null;
   }
-  if (!gapsConnected(tiles, gaps, entrance)) return null;
-  return { col, row, biome, tiles, gaps, entrance };
+  if (!gapsConnected(tiles, gaps, mouth)) return null;
+  if (gate && mouth) {
+    const line = tiles[mouth.row];
+    if (line) line[mouth.col] = 'doorLocked';
+  }
+  return {
+    col,
+    row,
+    biome,
+    tiles,
+    gaps,
+    entrance: cave ? mouth : null,
+    gate: gate ? mouth : null,
+  };
 }
 
 /**
@@ -579,10 +645,11 @@ function tryScreen(seed, col, row, width, height, cave, biome, attempt) {
  * @param {number} width
  * @param {number} height
  * @param {boolean} cave
+ * @param {boolean} gate
  * @param {Biome} biome
  * @returns {OverworldScreen}
  */
-function fallbackScreen(seed, col, row, width, height, cave, biome) {
+function fallbackScreen(seed, col, row, width, height, cave, gate, biome) {
   const look = BIOME_LOOK[biome];
   const rng = mulberry32(mixSeed(seed, `ow:${col},${row}:clear`));
   const tiles = paintFloor(rng, look);
@@ -594,9 +661,21 @@ function fallbackScreen(seed, col, row, width, height, cave, biome) {
       if (isSolid(line[x])) line[x] = look.floors[0];
     }
   }
-  const entrance = cave ? placeEntrance(tiles, rng, look.entranceRock) : null;
-  if (cave && !entrance) throw new Error(`No cave tile on screen ${col},${row}`);
-  return { col, row, biome, tiles, gaps, entrance };
+  const mouth = cave || gate ? placeEntrance(tiles, rng, look.entranceRock) : null;
+  if ((cave || gate) && !mouth) throw new Error(`No cave tile on screen ${col},${row}`);
+  if (gate && mouth) {
+    const line = tiles[mouth.row];
+    if (line) line[mouth.col] = 'doorLocked';
+  }
+  return {
+    col,
+    row,
+    biome,
+    tiles,
+    gaps,
+    entrance: cave ? mouth : null,
+    gate: gate ? mouth : null,
+  };
 }
 
 /**
@@ -927,6 +1006,24 @@ function findEntrance(screens) {
 }
 
 /**
+ * @param {OverworldScreen[][]} screens
+ */
+function findGate(screens) {
+  for (const line of screens) {
+    for (const screen of line) {
+      if (!screen.gate) continue;
+      return {
+        screenCol: screen.col,
+        screenRow: screen.row,
+        col: screen.gate.col,
+        row: screen.gate.row,
+      };
+    }
+  }
+  return null;
+}
+
+/**
  * @param {string[][]} tiles
  */
 function countBlocking(tiles) {
@@ -971,7 +1068,13 @@ function shiftScreen(world, state, hero, left, potions, potionsUsed, dtSeconds) 
   const arrived = { ...hero, x: left.x, y: left.y };
   const entry = { x: arrived.x, y: arrived.y, facing: arrived.facing };
   const standing = world.screens[screenRow]?.[screenCol];
-  const enteredDungeon = standing ? groundTile(standing.tiles, arrived.x, arrived.y) === 'ow_entrance' : false;
+  const standingTiles = standing
+    ? groundTiles(standing, world, state.ironChestOpened === true, screenCol, screenRow, state.gateUnlocked === true)
+    : null;
+  const onEntrance = standingTiles ? groundTile(standingTiles, arrived.x, arrived.y) === 'ow_entrance' : false;
+  const onGate = onEntrance && world.gate.screenCol === screenCol && world.gate.screenRow === screenRow;
+  const dungeonEntered = onGate ? 2 : onEntrance ? 1 : 0;
+  const enteredDungeon = dungeonEntered !== 0;
   const bears = arrivedBears(world, state.seed, screenCol, screenRow, entry, state.killed);
   const lizards = arrivedLizards(world, state.seed, screenCol, screenRow, entry, state.lizardsKilled ?? NO_LIZARD_KILLS, bears);
   return {
@@ -983,6 +1086,7 @@ function shiftScreen(world, state, hero, left, potions, potionsUsed, dtSeconds) 
     potionsUsed,
     entry,
     enteredDungeon,
+    dungeonEntered,
     bears,
     lizards,
     spiders: arrivedSpiders(
@@ -1551,15 +1655,64 @@ function chestTiles(screen, chest, opened, screenCol, screenRow) {
  * @param {boolean} opened
  * @param {number} screenCol
  * @param {number} screenRow
+ * @param {boolean} gateUnlocked
  */
-function groundTiles(screen, world, opened, screenCol, screenRow) {
-  const base = chestTiles(screen, world.ironChest, opened, screenCol, screenRow);
+function groundTiles(screen, world, opened, screenCol, screenRow, gateUnlocked) {
+  let tiles = chestTiles(screen, world.ironChest, opened, screenCol, screenRow);
   const man = world.oldMan;
-  if (!man || screenCol !== world.start.col || screenRow !== world.start.row) return base;
-  const tiles = base === screen.tiles ? base.map((row) => row.slice()) : base;
-  const line = tiles[man.row];
-  if (line) line[man.col] = 'old_man';
+  if (man && screenCol === world.start.col && screenRow === world.start.row) {
+    if (tiles === screen.tiles) tiles = tiles.map((row) => row.slice());
+    const line = tiles[man.row];
+    if (line) line[man.col] = 'old_man';
+  }
+  if (gateUnlocked && screenCol === world.gate.screenCol && screenRow === world.gate.screenRow) {
+    if (tiles === screen.tiles) tiles = tiles.map((row) => row.slice());
+    const line = tiles[world.gate.row];
+    if (line) line[world.gate.col] = 'ow_entrance';
+  }
   return tiles;
+}
+
+/**
+ * What the screen draws. A locked gate stays the locked door.
+ * An unlocked gate draws the cave mouth.
+ * @param {OverworldScreen} screen
+ * @param {Overworld} world
+ * @param {boolean} gateUnlocked
+ */
+export function visibleTiles(screen, world, gateUnlocked) {
+  if (!gateUnlocked || screen.col !== world.gate.screenCol || screen.row !== world.gate.screenRow) {
+    return screen.tiles;
+  }
+  const tiles = screen.tiles.map((row) => row.slice());
+  const line = tiles[world.gate.row];
+  if (line) line[world.gate.col] = 'ow_entrance';
+  return tiles;
+}
+
+/**
+ * The tile under the snow cave. Leaving dungeon 1 stands the hero here.
+ * @param {Overworld} world
+ */
+export function dungeon1ReturnTile(world) {
+  return {
+    screenCol: world.entrance.screenCol,
+    screenRow: world.entrance.screenRow,
+    x: world.entrance.col * TILE,
+    y: (world.entrance.row + 1) * TILE,
+    facing: /** @type {Facing} */ ('up'),
+  };
+}
+
+/**
+ * Chebyshev distance of one tile, including the cell itself.
+ * @param {import('./sliceHero.js').SliceHero} hero
+ * @param {{ col: number, row: number }} cell
+ */
+function nearCell(hero, cell) {
+  const heroCol = Math.floor((hero.x + TILE / 2) / TILE);
+  const heroRow = Math.floor((hero.y + TILE / 2) / TILE);
+  return Math.abs(cell.col - heroCol) <= 1 && Math.abs(cell.row - heroRow) <= 1;
 }
 
 /**

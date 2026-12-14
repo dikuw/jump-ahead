@@ -9,7 +9,8 @@ import { bearSpawns } from './bear.js';
 import { COLS, ROWS, TILE } from './constants.js';
 import { entranceRoute, placeOverworldHeart } from './hearts.js';
 import { lizardSpawns } from './lizard.js';
-import { paintedGrid, placeDungeonHeart, buildMaze } from './maze.js';
+import { buildSmallMaze, dungeon1RoomCount } from './dungeon1.js';
+import { paintedGrid, placeDungeonHeart } from './maze.js';
 import { beginOverworld, generateOverworld, stepOverworld } from './overworld.js';
 import { MAX_HP, START_HEARTS } from './sliceHero.js';
 import { parseSliceResume } from './sliceSave.js';
@@ -33,7 +34,7 @@ test('a new run starts at 3 hearts and can reach 5', () => {
 });
 
 test('the dungeon container is collected once, fills the new heart, and stays gone', () => {
-  const maze = buildMaze(createRunState(15, 1));
+  const maze = buildSmallMaze(1, dungeon1RoomCount(15 * 0.75));
   const spot = maze.heart;
   assert.equal(spot.fallback, false);
   const room = createWorld({ maze, mazeId: spot.roomId, hp: 1 });
@@ -113,7 +114,7 @@ test('both containers raise the maximum to 5 and a save keeps that', () => {
     1 / 60,
   );
   assert.equal(found.state.maxHearts, 4);
-  const maze = buildMaze(createRunState(15, 2));
+  const maze = buildSmallMaze(2, dungeon1RoomCount(15 * 0.75));
   const room = createWorld({
     maze,
     mazeId: maze.heart.roomId,
@@ -126,7 +127,7 @@ test('both containers raise the maximum to 5 and a save keeps that', () => {
   assert.equal(both.world.hero.hp, MAX_HP);
   assert.equal(both.world.heartDungeon, true);
   const saved = parseSliceResume({
-    version: 9,
+    version: 10,
     maxHearts: 5,
     heartOverworld: true,
     heartDungeon: true,
@@ -156,7 +157,7 @@ test('both containers raise the maximum to 5 and a save keeps that', () => {
   });
   assert.equal(saved, null);
   const dungeon = parseSliceResume({
-    version: 9,
+    version: 10,
     maxHearts: 5,
     heartOverworld: true,
     heartDungeon: true,
@@ -256,7 +257,7 @@ test('container tiles follow the placement rules', () => {
       }
       assert.deepEqual(placeOverworldHeart(world, seed), spot);
 
-      const maze = buildMaze(createRunState(budget, seed));
+      const maze = buildSmallMaze(seed, dungeon1RoomCount(budget * 0.75));
       const heart = maze.heart;
       const room = maze.rooms[heart.roomId];
       assert.ok(room);

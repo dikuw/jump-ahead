@@ -13,7 +13,7 @@ import { MAX_HP, START_HEARTS } from './sliceHero.js';
 import { POTION_CAP } from './sliceWorld.js';
 
 /** Bump this when the saved shape changes. Older saves are discarded. */
-export const SLICE_RESUME_VERSION = 9;
+export const SLICE_RESUME_VERSION = 10;
 
 export const BUDGET_STEPS = sliceBudgetSteps();
 
@@ -264,8 +264,12 @@ function swordFields(saved) {
   if (saved.steelFoundMinutes !== null && (typeof saved.steelFoundMinutes !== 'number' || saved.steelFoundMinutes < 0)) {
     return false;
   }
-  if (saved.ironChestOpened === true && typeof saved.ironFoundMinutes !== 'number') return false;
-  if (saved.ironChestOpened !== true && saved.ironFoundMinutes !== null) return false;
+  if (/** @type {number} */ (saved.swordLevel) >= 2 && typeof saved.ironFoundMinutes !== 'number') return false;
+  if (/** @type {number} */ (saved.swordLevel) < 2 && saved.ironFoundMinutes !== null) return false;
+  if (/** @type {number} */ (saved.swordLevel) >= 3 && typeof saved.steelFoundMinutes !== 'number') return false;
+  if (/** @type {number} */ (saved.swordLevel) < 3 && saved.steelFoundMinutes !== null) return false;
+  if (saved.gateKey != null && typeof saved.gateKey !== 'boolean') return false;
+  if (saved.gateUnlocked != null && typeof saved.gateUnlocked !== 'boolean') return false;
   return true;
 }
 

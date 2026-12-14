@@ -19,13 +19,14 @@ const SWORD_ICONS = {
  *   maxHp: number,
  *   potions: number,
  *   hasKey: boolean,
+ *   gateKey?: boolean,
  *   scale: number,
  *   borderWidth: number,
  *   onClose: () => void,
  * }} props
  */
-export function ItemsPanel({ swordLevel, hp, maxHp, potions, hasKey, scale, borderWidth, onClose }) {
-  const rows = inventoryRows({ swordLevel, hp, maxHp, potions, hasKey });
+export function ItemsPanel({ swordLevel, hp, maxHp, potions, hasKey, gateKey = false, scale, borderWidth, onClose }) {
+  const rows = inventoryRows({ swordLevel, hp, maxHp, potions, hasKey, gateKey });
   const icon = tilePoints(scale);
   return (
     <Pressable
@@ -59,10 +60,16 @@ export function ItemsPanel({ swordLevel, hp, maxHp, potions, hasKey, scale, bord
         <Text style={labelStyle}>{rows.potions}</Text>
       </Row>
       <Row>
+        {rows.gateKey === 'held' ? (
+          <TileImage source={require('../../../assets/sprites/item_key.png')} size={icon} />
+        ) : null}
+        <Text style={labelStyle}>{rows.gateKey === 'held' ? 'Gate key' : 'Gate key: none'}</Text>
+      </Row>
+      <Row>
         {rows.key === 'held' ? (
           <TileImage source={require('../../../assets/sprites/item_key.png')} size={icon} />
         ) : null}
-        <Text style={labelStyle}>{rows.key === 'held' ? 'Key' : 'Key: none'}</Text>
+        <Text style={labelStyle}>{rows.key === 'held' ? 'Boss key' : 'Boss key: none'}</Text>
       </Row>
     </Pressable>
   );

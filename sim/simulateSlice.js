@@ -31,7 +31,9 @@
 import { sliceBeatById } from '../content/sliceBeats.js';
 import { createRunState } from '../engine/director.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
+import { buildSmallMaze, dungeon1Fault, dungeon1RoomCount } from '../game/dungeon1.js';
 import { WALK_MINUTES, buildMaze, layoutFault } from '../game/maze.js';
+import { OVERWORLD_SHARE, generateOverworld } from '../game/overworld.js';
 import { START_HEARTS } from '../game/sliceHero.js';
 
 const RUNS = 1000;
@@ -112,6 +114,7 @@ function route(maze, fromId, toId) {
  * @param {number} seed
  */
 function play(budget, seed) {
+  const prelude = roamDungeon1(budget, seed);
   const maze = buildMaze(createRunState(budget, seed));
   const rng = mulberry32(mixSeed(seed, 'slice-roaming'));
   /** @type {import('../content/sliceBeats.js').SliceBeat[]} */
@@ -120,7 +123,6 @@ function play(budget, seed) {
   let bossDeaths = 0;
   let flawlessBoss = false;
   let foughtBoss = false;
-  let pickedContainer = false;
   /** @type {Set<string>} */
   const seen = new Set();
 
@@ -138,7 +140,6 @@ function play(budget, seed) {
     const taken = roomMinutes(beat, rng);
     active += taken.minutes;
     played.push(beat);
-    if (maze.heart && maze.heart.roomId === id) pickedContainer = true;
   }
 
   /**
@@ -189,14 +190,68 @@ function play(budget, seed) {
   }
   return {
     played,
-    active,
+    active: active + prelude.active,
     boss_deaths: bossDeaths,
     flawless_boss: foughtBoss && flawlessBoss,
-    pickedContainer,
-    heartFallback: maze.heart?.fallback === true,
-    hearts: pickedContainer ? START_HEARTS + 1 : START_HEARTS,
-    maxHearts: pickedContainer ? START_HEARTS + 1 : START_HEARTS,
+    pickedContainer: prelude.picked,
+    heartFallback: prelude.fallback,
+    hearts: prelude.picked ? START_HEARTS + 1 : START_HEARTS,
+    maxHearts: prelude.picked ? START_HEARTS + 1 : START_HEARTS,
   };
+}
+
+/**
+ * Dungeon 1, then the walk from its cave to the mountain gate.
+ * Dungeon 2 keeps its own clock rolls.
+ * @param {number} budget
+ * @param {number} seed
+ */
+function roamDungeon1(budget, seed) {
+  const rng = mulberry32(mixSeed(seed, 'dungeon1-roaming'));
+  const rooms = dungeon1RoomCount(budget * (1 - OVERWORLD_SHARE));
+  const maze = buildSmallMaze(seed, rooms);
+  let active = 0;
+  let picked = false;
+  /** @type {Set<string>} */
+  const seen = new Set();
+  /**
+   * @param {string} id
+   * @param {string | null} parentId
+   */
+  const enter = (id, parentId) => {
+    if (parentId) active += WALK_MINUTES;
+    if (seen.has(id)) return;
+    seen.add(id);
+    const beat = sliceBeatById(maze.rooms[id]?.beatId ?? '');
+    if (!beat) throw new Error(`Missing dungeon 1 beat for ${id}`);
+    active += roomMinutes(beat, rng).minutes;
+    if (maze.heart && maze.heart.roomId === id) picked = true;
+  };
+  /**
+   * @param {string} id
+   * @param {string | null} parentId
+   */
+  const walk = (id, parentId) => {
+    enter(id, parentId);
+    /** @type {string[]} */
+    const children = [];
+    for (const otherId of Object.values(maze.rooms[id]?.links ?? {})) {
+      if (otherId !== parentId) children.push(otherId);
+    }
+    children.sort();
+    for (const child of children) {
+      walk(child, id);
+      active += WALK_MINUTES;
+    }
+  };
+  walk(maze.startId, null);
+  if (!seen.has(maze.specialId)) throw new Error(`Dungeon 1 missed its key room ${maze.specialId}`);
+  const world = generateOverworld(seed, budget);
+  const screens =
+    Math.abs(world.gate.screenCol - world.entrance.screenCol) +
+    Math.abs(world.gate.screenRow - world.entrance.screenRow);
+  active += screens * WALK_MINUTES;
+  return { active, picked, fallback: maze.heart?.fallback === true };
 }
 
 /**
@@ -331,6 +386,8 @@ function checkLayouts() {
     let camp = 0;
     let second = 0;
     let budgetHearts = 0;
+    /** @type {Map<number, number>} */
+    const smallCounts = new Map();
     for (let seed = 1; seed <= RUNS; seed += 1) {
       const maze = buildMaze(createRunState(budget, seed));
       const fault = layoutFault(maze);
@@ -343,17 +400,32 @@ function checkLayouts() {
       if (maze.added) added += 1;
       if (maze.campfireId) camp += 1;
       if (maze.secondChestId) second += 1;
-      if (maze.heart?.fallback) budgetHearts += 1;
       const spent = createRunState(budget, seed);
       spent.elapsedMinutes = budget * 0.25;
       const cave = buildMaze(spent);
-      if (cave.heart?.fallback) budgetHearts += 1;
       const caveFault = layoutFault(cave);
       if (caveFault) {
         faults += 1;
         if (faults <= 5) console.log(`cave ${budget} seed ${seed}: ${caveFault}`);
       }
       after.set(cave.count, (after.get(cave.count) ?? 0) + 1);
+      const timeLeft = budget * (1 - OVERWORLD_SHARE);
+      const small = buildSmallMaze(seed, dungeon1RoomCount(timeLeft));
+      const smallFault = dungeon1Fault(small);
+      if (smallFault) {
+        faults += 1;
+        if (faults <= 5) console.log(`dungeon 1 ${budget} seed ${seed}: ${smallFault}`);
+      }
+      if (!cave.sword || cave.sword.level !== 3 || cave.sword.roomId !== cave.specialId) {
+        faults += 1;
+        if (faults <= 5) console.log(`dungeon 2 sword ${budget} seed ${seed}`);
+      }
+      if (cave.heart) {
+        faults += 1;
+        if (faults <= 5) console.log(`dungeon 2 still has a heart ${budget} seed ${seed}`);
+      }
+      if (small.heart?.fallback) budgetHearts += 1;
+      smallCounts.set(small.count, (smallCounts.get(small.count) ?? 0) + 1);
     }
     /**
      * @param {Map<number, number>} counts
@@ -372,10 +444,11 @@ function checkLayouts() {
         `campfire ${camp}`,
         `second chest ${second}`,
         `heart fallback ${budgetHearts}`,
+        `dungeon 1 rooms ${line(smallCounts)}`,
       ].join('  '),
     );
     heartFallback += budgetHearts;
-    heartMazes += RUNS * 2;
+    heartMazes += RUNS;
   }
   console.log(`dungeon heart fallback ${heartFallback} of ${heartMazes} mazes`);
   console.log(`crossing ${WALK_MINUTES} min (9 tiles at 4 tiles a second)`);

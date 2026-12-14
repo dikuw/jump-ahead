@@ -16,7 +16,14 @@ import { normalize } from '../../../game/input.js';
 import { advance, createClock } from '../../../game/loop.js';
 import { itemsBlocked } from '../../../game/inventory.js';
 import { releasedInputs, spritePointFor } from '../../../game/minimap.js';
-import { beginOverworld, generateOverworld, handoffDirector, stepOverworld } from '../../../game/overworld.js';
+import {
+  beginOverworld,
+  dungeon1ReturnTile,
+  generateOverworld,
+  handoffDirector,
+  stepOverworld,
+  visibleTiles,
+} from '../../../game/overworld.js';
 import { START_HEARTS } from '../../../game/sliceHero.js';
 import { swordSwingFile } from '../../../game/sword.js';
 import { formatClock, roundMinutes } from '../format.js';
@@ -104,16 +111,19 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
             spidersKilled: Array.isArray(resume.spidersKilled) ? resume.spidersKilled : [],
             swordLevel: typeof resume.swordLevel === 'number' ? resume.swordLevel : 1,
             ironChestOpened: resume.ironChestOpened === true,
+            gateKey: resume.gateKey === true,
+            gateUnlocked: resume.gateUnlocked === true,
             maxHearts: typeof resume.maxHearts === 'number' ? resume.maxHearts : undefined,
             heartOverworld: resume.heartOverworld === true,
           }
         : { seed: opened.seed },
     ),
   );
+  const liveReturn = resume?.live === true;
   const active = useActiveClock(
     resume
       ? {
-          paused: true,
+          paused: !liveReturn,
           activeMinutes: /** @type {number} */ (resume.activeMinutes),
           pausedMinutes: /** @type {number} */ (resume.pausedMinutes),
         }
@@ -124,11 +134,15 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
     new Set(resume && Array.isArray(resume.screensVisited) ? resume.screensVisited : [`${map.start.col},${map.start.row}`]),
   );
   const wrapUsedRef = useRef(resume?.wrapUp === true);
-  const pausedRef = useRef(resume != null);
+  const pausedRef = useRef(resume != null && resume.live !== true);
   const itemsRef = useRef(false);
   const [itemsOpen, setItemsOpen] = useState(false);
   const ironFoundRef = useRef(
     resume && typeof resume.ironFoundMinutes === 'number' ? resume.ironFoundMinutes : null,
+  );
+  const dungeon1Ref = useRef(resume && resume.dungeon1 && typeof resume.dungeon1 === 'object' ? resume.dungeon1 : null);
+  const gateUnlockedAtRef = useRef(
+    resume && typeof resume.gateUnlockedAt === 'number' ? resume.gateUnlockedAt : null,
   );
   const enteredRef = useRef(false);
   const persistRef = useRef(() => {});
@@ -292,6 +306,22 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
           ironChestOpened: stateRef.current.ironChestOpened === true,
           ironFoundMinutes: ironFoundRef.current,
           steelFoundMinutes: null,
+          gateKey: stateRef.current.gateKey === true,
+          gateUnlocked: stateRef.current.gateUnlocked === true,
+          gateUnlockedAt: gateUnlockedAtRef.current,
+          dungeon: stateRef.current.dungeonEntered,
+          dungeon1: dungeon1Ref.current,
+          returnSpot: dungeon1ReturnTile(map),
+          screenCol: stateRef.current.screenCol,
+          screenRow: stateRef.current.screenRow,
+          entryX: stateRef.current.hero.x,
+          entryY: stateRef.current.hero.y,
+          facing: stateRef.current.hero.facing,
+          bearsKilled: stateRef.current.killed,
+          lizardsKilled: stateRef.current.lizardsKilled ?? [],
+          spidersKilled: stateRef.current.spidersKilled ?? [],
+          screensVisited: [...visitedRef.current],
+          wrapUp: wrapUsedRef.current,
           entry: {
             id: handed.beat.id,
             type: handed.beat.type,
@@ -313,6 +343,9 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
       for (const event of events) {
         if (event && typeof event === 'object' && event.type === 'sword_found' && event.which === 'iron' && ironFoundRef.current == null) {
           ironFoundRef.current = snapshotRef.current().activeMinutes;
+        }
+        if (event && typeof event === 'object' && event.type === 'door_open' && gateUnlockedAtRef.current == null) {
+          gateUnlockedAtRef.current = snapshotRef.current().activeMinutes;
         }
         const sound = soundIdFor(event);
         if (sound) playSound(sound);
@@ -409,6 +442,10 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
       ironChestOpened: current.ironChestOpened === true,
       ironFoundMinutes: ironFoundRef.current,
       steelFoundMinutes: null,
+      gateKey: current.gateKey === true,
+      gateUnlocked: current.gateUnlocked === true,
+      gateUnlockedAt: gateUnlockedAtRef.current,
+      dungeon1: dungeon1Ref.current,
     });
   };
   const torchLeft = budget > 0 ? Math.max(0, (budget - active.activeMinutes) / budget) : 0;
@@ -482,7 +519,7 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
         </View>
         <View style={{ alignItems: 'center' }}>
           <View style={{ width: fieldWidth, height: fieldHeight, overflow: 'hidden', backgroundColor: palette.darkest }}>
-            <OverworldLayer tiles={screen.tiles} scale={scale} tilePoints={tilePoints} />
+            <OverworldLayer tiles={visibleTiles(screen, map, state.gateUnlocked === true)} scale={scale} tilePoints={tilePoints} />
             {map.oldMan && state.screenCol === map.start.col && state.screenRow === map.start.row ? (
               <View
                 pointerEvents="none"
@@ -819,6 +856,7 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
           maxHp={state.maxHearts ?? START_HEARTS}
           potions={state.potions}
           hasKey={false}
+          gateKey={state.gateKey === true}
           scale={scale}
           borderWidth={spritePointFor(width, pixelRatio)}
           onClose={closeItems}

@@ -16,7 +16,9 @@ import { BOSS_HP, MONK_HP } from './enemies.js';
 import { inventoryRows, itemsBlocked } from './inventory.js';
 import { LIZARD_HP } from './lizard.js';
 import { buildMaze, layoutFault } from './maze.js';
-import { beginOverworld, generateOverworld, placeIronChest, stepOverworld } from './overworld.js';
+import { buildSmallMaze } from './dungeon1.js';
+import { isSolid } from '../content/tiles.js';
+import { generateOverworld } from './overworld.js';
 import { createWorld, stepWorld } from './sliceWorld.js';
 import { SPIDER_HP } from './spider.js';
 import {
@@ -87,57 +89,21 @@ test('sword damage hits enemies in full and caps the Warden', () => {
   assert.equal(struck.hp, monk.hp - SWORD_DAMAGE[1]);
 });
 
-test('the iron chest is one reachable tile off the start, the entrance, and the mountains', () => {
+test('the gate is a locked mountain door and the iron sword is not on the overworld', () => {
   for (const budget of [10, 12, 15, 17, 20, 23, 25, 27, 30]) {
     for (let seed = 1; seed <= 1000; seed += 1) {
       const world = generateOverworld(seed, budget);
-      const chest = world.ironChest;
-      assert.ok(chest);
-      assert.deepEqual(placeIronChest(world, seed), chest);
-      assert.notEqual(`${chest.screenCol},${chest.screenRow}`, `${world.start.col},${world.start.row}`);
+      assert.equal(world.ironChest, null);
       assert.notEqual(
-        `${chest.screenCol},${chest.screenRow}`,
+        `${world.gate.screenCol},${world.gate.screenRow}`,
         `${world.entrance.screenCol},${world.entrance.screenRow}`,
       );
-      const screen = world.screens[chest.screenRow][chest.screenCol];
-      assert.notEqual(screen.biome, 'mountain');
-      assert.equal(screen.tiles[chest.row][chest.col] === 'chest', false);
-      const gaps = [];
-      if (screen.gaps.north != null) gaps.push([screen.gaps.north, 0], [screen.gaps.north + 1, 0]);
-      if (screen.gaps.south != null) gaps.push([screen.gaps.south, 11], [screen.gaps.south + 1, 11]);
-      if (screen.gaps.west != null) gaps.push([0, screen.gaps.west], [0, screen.gaps.west + 1]);
-      if (screen.gaps.east != null) gaps.push([11, screen.gaps.east], [11, screen.gaps.east + 1]);
-      for (const [col, row] of gaps) {
-        assert.ok(Math.max(Math.abs(col - chest.col), Math.abs(row - chest.row)) >= 3);
-        assert.equal(col === chest.col && row === chest.row, false);
-      }
+      const screen = world.screens[world.gate.screenRow][world.gate.screenCol];
+      assert.equal(screen.biome, 'mountain');
+      assert.equal(screen.tiles[world.gate.row][world.gate.col], 'doorLocked');
+      assert.equal(isSolid(screen.tiles[world.gate.row + 1][world.gate.col]), false);
     }
   }
-  const world = generateOverworld(3, 10);
-  const chest = world.ironChest;
-  let state = beginOverworld(world, { seed: 3, screenCol: chest.screenCol, screenRow: chest.screenRow, hp: 5 });
-  state = {
-    ...state,
-    hero: {
-      ...state.hero,
-      x: (chest.col - 1) * TILE,
-      y: chest.row * TILE,
-      facing: 'right',
-      swordFacing: 'right',
-    },
-  };
-  const opened = stepOverworld(world, state, { move: null, attack: false, usePotion: false, interact: true }, 1 / 60);
-  assert.equal(opened.state.ironChestOpened, true);
-  assert.equal(opened.state.swordLevel, 2);
-  assert.equal(opened.state.note, IRON_SWORD_LINE);
-  const again = stepOverworld(
-    world,
-    { ...opened.state, note: null },
-    { move: null, attack: false, usePotion: false, interact: true },
-    1 / 60,
-  );
-  assert.equal(again.state.swordLevel, 2);
-  assert.equal(again.state.note, null);
 });
 
 test('the steel chest is a chest room off the key, and the level survives death', () => {
@@ -149,6 +115,9 @@ test('the steel chest is a chest room off the key, and the level survives death'
       assert.ok(fresh.steelId);
       assert.notEqual(fresh.steelId, fresh.specialId);
       assert.notEqual(fresh.steelId, fresh.secondChestId);
+      assert.equal(fresh.heart, null);
+      assert.equal(fresh.sword?.level, 3);
+      assert.equal(fresh.sword?.roomId, fresh.specialId);
       const room = fresh.rooms[fresh.steelId];
       assert.equal(room.offPath, true);
       assert.equal(room.deadEnd, true);
@@ -177,8 +146,8 @@ test('the steel chest is a chest room off the key, and the level survives death'
     { move: null, attack: false, interact: true },
     1 / 60,
   );
-  assert.equal(opened.world.note, STEEL_SWORD_LINE);
-  assert.equal(opened.world.swordLevel, 3);
+  assert.equal(opened.world.note, null);
+  assert.equal(opened.world.swordLevel, 1);
   assert.equal(opened.world.potions, 0);
   assert.ok(opened.world.openedChests.includes(maze.steelId));
   const closed = stepWorld(opened.world, { move: null, attack: false, dismiss: true }, 1 / 60);
@@ -190,7 +159,7 @@ test('the steel chest is a chest room off the key, and the level survives death'
     { move: null, attack: false, interact: true },
     1 / 60,
   );
-  assert.equal(twice.world.swordLevel, 3);
+  assert.equal(twice.world.swordLevel, 1);
   assert.equal(twice.world.note, null);
   const dead = {
     ...closed.world,
@@ -201,13 +170,50 @@ test('the steel chest is a chest room off the key, and the level survives death'
   let revived = dead;
   for (let i = 0; i < 30; i += 1) revived = stepWorld(revived, { move: null, attack: false }, 1 / 60).world;
   assert.equal(revived.hero.hp, 3);
-  assert.equal(revived.swordLevel, 3);
+  assert.equal(revived.swordLevel, 1);
+  const small = buildSmallMaze(4, 8);
+  const iron = createWorld({ maze: small, mazeId: small.specialId, hp: 5, swordLevel: 1 });
+  const picked = stepWorld(
+    {
+      ...iron,
+      hero: {
+        ...iron.hero,
+        x: small.sword.col * TILE,
+        y: small.sword.row * TILE,
+      },
+    },
+    { move: null, attack: false },
+    1 / 60,
+  );
+  assert.equal(picked.world.swordLevel, 2);
+  assert.equal(picked.world.note, IRON_SWORD_LINE);
+  const steelSpot = maze.sword;
+  const steelRoom = createWorld({ maze, mazeId: maze.specialId, hp: 5, swordLevel: 2 });
+  const steelPick = stepWorld(
+    {
+      ...steelRoom,
+      hero: { ...steelRoom.hero, x: steelSpot.col * TILE, y: steelSpot.row * TILE },
+    },
+    { move: null, attack: false },
+    1 / 60,
+  );
+  assert.equal(steelPick.world.swordLevel, 3);
+  assert.equal(steelPick.world.note, STEEL_SWORD_LINE);
   assert.ok(revived.openedChests.includes(maze.steelId));
+  const deadSteel = {
+    ...steelPick.world,
+    phase: 'fadeOut',
+    fade: 0,
+    hero: { ...steelPick.world.hero, hp: 0 },
+  };
+  let revivedSteel = deadSteel;
+  for (let i = 0; i < 30; i += 1) revivedSteel = stepWorld(revivedSteel, { move: null, attack: false }, 1 / 60).world;
+  assert.equal(revivedSteel.swordLevel, 3);
   const elsewhere = createWorld({
     maze,
     mazeId: maze.startId,
-    hp: revived.hero.hp,
-    swordLevel: revived.swordLevel,
+    hp: revivedSteel.hero.hp,
+    swordLevel: revivedSteel.swordLevel,
     openedChests: revived.openedChests,
   });
   assert.equal(elsewhere.swordLevel, 3);

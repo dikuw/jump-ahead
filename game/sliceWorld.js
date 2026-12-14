@@ -55,7 +55,7 @@ import { decorLine } from './interact.js';
 import { MAIDEN_COL, MAIDEN_LINES, MAIDEN_ROW } from './maiden.js';
 import { ARRIVE_FACING, DOOR_AT, OPPOSITE, paintedGrid, standCell } from './maze.js';
 import { createSliceHero, MAX_HP, START_HEARTS, clampMaxHearts, stepSliceHero } from './sliceHero.js';
-import { STEEL_SWORD_LINE, raiseSword, swordHitDamage } from './sword.js';
+import { IRON_SWORD_LINE, STEEL_SWORD_LINE, raiseSword, swordHitDamage } from './sword.js';
 
 export const FADE_SECONDS = 0.35;
 export const ROOM_FADE_SECONDS = 0.15;
@@ -65,6 +65,15 @@ export const POTION_CAP = 2;
 export const POTION_HEAL = 2;
 export const HEART_DROP_CHANCE = 0.15;
 export const HEART_DROP_SECONDS = 8;
+
+/** Shown when B is pressed beside a locked door, including the mountain gate. */
+export const LOCKED_DOOR_LINE = 'The door is locked.';
+
+/** Shown when a key opens a door. The gate and the boss door both use it. */
+export const DOOR_OPENS_LINE = 'The key turns. The door swings open.';
+
+/** Shown when either key is taken from its chest. */
+export const KEY_FOUND_LINE = 'You found an iron key.';
 
 /**
  * @typedef {import('./sliceHero.js').SliceHero} SliceHero
@@ -122,7 +131,10 @@ export const HEART_DROP_SECONDS = 8;
  *   openedChests: string[],
  *   wrapPending: boolean,
  *   hasKey: boolean,
+ *   gateKey: boolean,
  *   swordLevel: number,
+ *   swordPickupTaken: boolean,
+ *   leftDungeon: boolean,
  *   maxHearts: number,
  *   heartOverworld: boolean,
  *   heartDungeon: boolean,
@@ -245,7 +257,10 @@ function carry(world, loaded, phase, fade, deaths) {
     openedChests: world.openedChests ?? NO_IDS,
     wrapPending: world.wrapPending === true,
     hasKey: world.hasKey === true,
+    gateKey: world.gateKey === true,
     swordLevel: world.swordLevel ?? 1,
+    swordPickupTaken: world.swordPickupTaken === true,
+    leftDungeon: false,
     maxHearts: world.maxHearts ?? START_HEARTS,
     heartOverworld: world.heartOverworld === true,
     heartDungeon: world.heartDungeon === true,
@@ -287,7 +302,9 @@ function carry(world, loaded, phase, fade, deaths) {
  *   openedChests?: string[],
  *   wrapPending?: boolean,
  *   hasKey?: boolean,
+ *   gateKey?: boolean,
  *   swordLevel?: number,
+ *   swordPickupTaken?: boolean,
  *   maxHearts?: number,
  *   heartOverworld?: boolean,
  *   heartDungeon?: boolean,
@@ -344,7 +361,10 @@ export function createWorld(options = {}) {
     openedChests: Array.isArray(options.openedChests) ? options.openedChests.slice() : NO_IDS,
     wrapPending: options.wrapPending === true,
     hasKey: options.hasKey === true,
+    gateKey: options.gateKey === true,
     swordLevel: options.swordLevel ?? 1,
+    swordPickupTaken: options.swordPickupTaken === true,
+    leftDungeon: false,
     maxHearts: clampMaxHearts(options.maxHearts ?? START_HEARTS),
     heartOverworld: options.heartOverworld === true,
     heartDungeon: options.heartDungeon === true,
@@ -358,8 +378,8 @@ export function createWorld(options = {}) {
   };
   if (!maze) return shell;
   const explicit = typeof options.mazeId === 'string';
-  const startId = explicit ? options.mazeId : options.wrapUp ? maze.anteId : maze.startId;
-  if (options.wrapUp && startId === maze.anteId && !Array.isArray(options.cleared)) {
+  const startId = explicit ? options.mazeId : options.wrapUp ? (maze.small ? maze.specialId : maze.anteId) : maze.startId;
+  if (options.wrapUp && !maze.small && startId === maze.anteId && !Array.isArray(options.cleared)) {
     shell.cleared = [maze.anteId];
     if (!shell.bossDoorUnlocked) {
       shell.bossDoorUnlocked = true;
@@ -654,7 +674,7 @@ function facedCell(hero) {
  * @param {Monk[]} monks
  * @param {Boss | null} boss
  * @param {Archivist[]} archivists
- * @returns {{ sealed: boolean, tiles: string[][], entering: boolean, runComplete: boolean, opened: boolean, exitDir: string | null } | null}
+ * @returns {{ sealed: boolean, tiles: string[][], entering: boolean, runComplete: boolean, opened: boolean, exitDir: string | null, leftDungeon: boolean } | null}
  */
 function applyRoom(world, hero, monks, boss, archivists) {
   if (!world.roomName) return null;
@@ -675,7 +695,15 @@ function applyRoom(world, hero, monks, boss, archivists) {
       ? world.tiles
       : resolveTiles(template, { sealed, doorOpen, chestOpen });
   const onDoor = hasDoor && doorOpen && hero.hp > 0 && overlapsCell(hero, template.door);
-  return { sealed, tiles, entering: onDoor, runComplete: false, opened: hasDoor && doorOpen && !wasOpen, exitDir: null };
+  return {
+    sealed,
+    tiles,
+    entering: onDoor,
+    runComplete: false,
+    opened: hasDoor && doorOpen && !wasOpen,
+    exitDir: null,
+    leftDungeon: false,
+  };
 }
 
 /**
@@ -718,11 +746,32 @@ function paintMazeTiles(world, room, enemiesClear, chestOpen) {
     { sealed: false, doorOpen: enemiesClear, chestOpen },
   );
   const boss = expectedBossTile(world, room);
-  if (!boss || tiles[boss.cell.row]?.[boss.cell.col] === boss.id) return tiles;
+  const exitId = exitDoorTile(world, room, chestOpen);
+  if ((!boss || tiles[boss.cell.row]?.[boss.cell.col] === boss.id) && !exitId) return tiles;
   const next = tiles.map((row) => row.slice());
-  const line = next[boss.cell.row];
-  if (line) line[boss.cell.col] = boss.id;
+  if (boss) {
+    const line = next[boss.cell.row];
+    if (line && line[boss.cell.col] !== boss.id) line[boss.cell.col] = boss.id;
+  }
+  if (exitId && world.maze?.exitDoor) {
+    const line = next[world.maze.exitDoor.row];
+    if (line) line[world.maze.exitDoor.col] = exitId;
+  }
   return next;
+}
+
+/**
+ * The first dungeon's way out. It sits in the key room and stays shut
+ * until the gate key is taken.
+ * @param {SliceWorld} world
+ * @param {import('./maze.js').MazeRoom} room
+ * @param {boolean} chestOpen
+ * @returns {string | null}
+ */
+function exitDoorTile(world, room, chestOpen) {
+  const maze = world.maze;
+  if (!maze?.small || !maze.exitDoor || room.id !== maze.specialId) return null;
+  return chestOpen ? 'doorOpen' : 'doorLocked';
 }
 
 /**
@@ -751,6 +800,11 @@ function mazeTilesMatch(world, room, tiles, enemiesClear, chestOpen) {
         : 'doorLocked';
     if (tiles?.[cell.row]?.[cell.col] !== want) return false;
   }
+  const exitId = exitDoorTile(world, room, chestOpen);
+  if (exitId && world.maze?.exitDoor) {
+    const door = world.maze.exitDoor;
+    if (tiles?.[door.row]?.[door.col] !== exitId) return false;
+  }
   return true;
 }
 
@@ -762,13 +816,13 @@ function mazeTilesMatch(world, room, tiles, enemiesClear, chestOpen) {
  * @param {Monk[]} monks
  * @param {Boss | null} boss
  * @param {Archivist[]} archivists
- * @returns {{ sealed: boolean, tiles: string[][], entering: boolean, runComplete: boolean, opened: boolean, exitDir: string | null }}
+ * @returns {{ sealed: boolean, tiles: string[][], entering: boolean, runComplete: boolean, opened: boolean, exitDir: string | null, leftDungeon: boolean }}
  */
 function applyMazeDoors(world, hero, monks, boss, archivists) {
   const maze = world.maze;
   const room = maze && world.mazeId ? maze.rooms[world.mazeId] : null;
   if (!maze || !room) {
-    return { sealed: false, tiles: world.tiles, entering: false, runComplete: false, opened: false, exitDir: null };
+    return { sealed: false, tiles: world.tiles, entering: false, runComplete: false, opened: false, exitDir: null, leftDungeon: false };
   }
   const enemiesClear =
     monks.every((monk) => !monk.alive) &&
@@ -799,13 +853,21 @@ function applyMazeDoors(world, hero, monks, boss, archivists) {
       }
     }
   }
+  const exit = maze.small && maze.exitDoor && room.id === maze.specialId ? maze.exitDoor : null;
+  const leftDungeon = !!(
+    exit &&
+    hero.hp > 0 &&
+    tiles[exit.row]?.[exit.col] === 'doorOpen' &&
+    overlapsCell(hero, exit)
+  );
   return {
     sealed: false,
     tiles,
-    entering: exitDir != null,
+    entering: exitDir != null && !leftDungeon,
     runComplete: false,
     opened,
-    exitDir,
+    exitDir: leftDungeon ? null : exitDir,
+    leftDungeon,
   };
 }
 
@@ -815,7 +877,7 @@ function applyMazeDoors(world, hero, monks, boss, archivists) {
  * @param {boolean} interactEdge
  * @param {boolean} held
  * @param {number} dtSeconds
- * @returns {{ hero: SliceHero, lootTaken: boolean, openedChests: string[], sign: string | null, campfireHold: number, potions: number, potionsFound: number, hasKey: boolean, keyChestOpened: boolean, keyNote: string | null, swordLevel: number, swordNote: string | null }}
+ * @returns {{ hero: SliceHero, lootTaken: boolean, openedChests: string[], sign: string | null, campfireHold: number, potions: number, potionsFound: number, hasKey: boolean, gateKey: boolean, keyChestOpened: boolean, keyNote: string | null, swordLevel: number, swordNote: string | null }}
  */
 function interact(world, hero, interactEdge, held, dtSeconds) {
   let lootTaken = world.lootTaken;
@@ -825,6 +887,7 @@ function interact(world, hero, interactEdge, held, dtSeconds) {
   let sign = world.sign;
   let campfireHold = world.campfireHold;
   let hasKey = world.hasKey === true;
+  let gateKey = world.gateKey === true;
   let keyChestOpened = world.keyChestOpened === true;
   /** @type {string | null} */
   let keyNote = null;
@@ -841,6 +904,7 @@ function interact(world, hero, interactEdge, held, dtSeconds) {
       potions,
       potionsFound,
       hasKey,
+      gateKey,
       keyChestOpened,
       keyNote,
       swordLevel,
@@ -856,12 +920,12 @@ function interact(world, hero, interactEdge, held, dtSeconds) {
       lootTaken = true;
       if (world.maze && world.mazeId) openedChests = [...openedChests, world.mazeId];
       if (world.maze && world.mazeId === world.maze.specialId) {
-        hasKey = true;
         keyChestOpened = true;
-        keyNote = 'You found an iron key.';
+        keyNote = KEY_FOUND_LINE;
+        if (world.maze.small) gateKey = true;
+        else hasKey = true;
       } else if (world.maze && world.mazeId === world.maze.steelId) {
-        swordLevel = raiseSword(swordLevel, 3);
-        swordNote = STEEL_SWORD_LINE;
+        // The steel room stays in the maze. The third sword is on the key-room floor.
       } else if (potions < POTION_CAP) {
         potions += 1;
         potionsFound += 1;
@@ -891,6 +955,7 @@ function interact(world, hero, interactEdge, held, dtSeconds) {
     potions,
     potionsFound,
     hasKey,
+    gateKey,
     keyChestOpened,
     keyNote,
     swordLevel,
@@ -1220,7 +1285,26 @@ function stepPlay(world, input, dtSeconds, tiles) {
   const keyChestOpened = used.keyChestOpened;
   if (potions > potionsBeforeChest) events.push({ type: 'potion_pickup' });
   if (used.keyNote) events.push({ type: 'key_found' });
-  if (used.swordNote) events.push({ type: 'sword_found', which: 'steel' });
+  let swordLevel = used.swordLevel;
+  let swordPickupTaken = world.swordPickupTaken === true;
+  /** @type {string | null} */
+  let swordNote = used.swordNote;
+  const swordSpot = world.maze?.sword;
+  if (
+    !swordPickupTaken &&
+    swordSpot &&
+    hero.hp > 0 &&
+    world.mazeId === swordSpot.roomId &&
+    rectsOverlap(bodyRect(hero.x, hero.y), { x: swordSpot.col * TILE, y: swordSpot.row * TILE, w: TILE, h: TILE })
+  ) {
+    const raised = raiseSword(swordLevel, swordSpot.level);
+    swordPickupTaken = true;
+    if (raised !== swordLevel) {
+      swordLevel = raised;
+      swordNote = swordSpot.level >= 3 ? STEEL_SWORD_LINE : IRON_SWORD_LINE;
+      events.push({ type: 'sword_found', which: swordSpot.level >= 3 ? 'steel' : 'iron' });
+    }
+  }
   let spoken = speakMaiden(world, hero, input, used.sign);
   if (
     world.roomName === 'maiden' &&
@@ -1236,26 +1320,27 @@ function stepPlay(world, input, dtSeconds, tiles) {
   let bossDoorUnlocked = world.bossDoorUnlocked === true;
   let doorUnlock = world.doorUnlock === 'key' || world.doorUnlock === 'wrap_it_up' ? world.doorUnlock : null;
   /** @type {string | null} */
-  let note = used.keyNote || used.swordNote;
+  let note = used.keyNote || swordNote;
   if (!note && input.interact === true && !sign && maidenLine == null) {
     if (!facedAction(world, hero) && nearLockedDoor(world, hero)) {
       if (hasKey) {
         bossDoorUnlocked = true;
         if (!doorUnlock) doorUnlock = 'key';
-        note = 'The key turns. The door swings open.';
+        note = DOOR_OPENS_LINE;
       } else {
-        note = 'The door is locked.';
+        note = LOCKED_DOOR_LINE;
       }
     } else {
       note = decorLine(world, hero, input.decor ?? []);
     }
   }
-  const heldKey = note === 'The key turns. The door swings open.' ? false : hasKey;
+  const heldKey = note === DOOR_OPENS_LINE ? false : hasKey;
+  const heldGate = used.gateKey;
   const campfireHold = used.campfireHold;
   const wrapUp = world.wrapUp || input.wrap === true;
   const wrapPending = world.wrapPending === true || (wrapUp && !world.wrapUp);
   const room = applyRoom(
-    { ...world, lootTaken, openedChests, bossDoorUnlocked, hasKey: heldKey },
+    { ...world, lootTaken, openedChests, bossDoorUnlocked, hasKey: heldKey, gateKey: heldGate },
     hero,
     monks,
     boss,
@@ -1298,10 +1383,13 @@ function stepPlay(world, input, dtSeconds, tiles) {
         wrapUp,
         wrapPending,
         hasKey: heldKey,
+        gateKey: heldGate,
         keyChestOpened,
         bossDoorUnlocked,
         doorUnlock,
-        swordLevel: used.swordLevel,
+        swordLevel,
+        swordPickupTaken,
+        leftDungeon: room?.leftDungeon === true,
         runComplete: true,
         damageTaken: damageAfter(world, events),
       },
@@ -1318,12 +1406,17 @@ function stepPlay(world, input, dtSeconds, tiles) {
       nextMazeId = leaving?.links[room.exitDir] ?? null;
       if (!cleared.includes(world.mazeId)) cleared = [...cleared, world.mazeId];
       if (pending) {
-        nextMazeId = world.maze.anteId;
-        pending = false;
-        if (!cleared.includes(world.maze.anteId)) cleared = [...cleared, world.maze.anteId];
-        if (!bossDoorUnlocked) {
-          bossDoorUnlocked = true;
-          doorUnlock = 'wrap_it_up';
+        if (world.maze.small) {
+          nextMazeId = world.maze.specialId;
+          pending = false;
+        } else {
+          nextMazeId = world.maze.anteId;
+          pending = false;
+          if (!cleared.includes(world.maze.anteId)) cleared = [...cleared, world.maze.anteId];
+          if (!bossDoorUnlocked) {
+            bossDoorUnlocked = true;
+            doorUnlock = 'wrap_it_up';
+          }
         }
       }
     }
@@ -1354,10 +1447,13 @@ function stepPlay(world, input, dtSeconds, tiles) {
         wrapUp,
         wrapPending: pending,
         hasKey: heldKey,
+        gateKey: heldGate,
         keyChestOpened,
         bossDoorUnlocked,
         doorUnlock,
-        swordLevel: used.swordLevel,
+        swordLevel,
+        swordPickupTaken,
+        leftDungeon: room?.leftDungeon === true,
         cleared,
         savedBossHp,
         nextMazeId,
@@ -1404,10 +1500,13 @@ function stepPlay(world, input, dtSeconds, tiles) {
     wrapPending === (world.wrapPending === true) &&
     openedChests === (world.openedChests ?? NO_IDS) &&
     heldKey === (world.hasKey === true) &&
+    heldGate === (world.gateKey === true) &&
     keyChestOpened === (world.keyChestOpened === true) &&
     bossDoorUnlocked === (world.bossDoorUnlocked === true) &&
     doorUnlock === (world.doorUnlock ?? null) &&
-    used.swordLevel === (world.swordLevel ?? 1)
+    swordLevel === (world.swordLevel ?? 1) &&
+    swordPickupTaken === (world.swordPickupTaken === true) &&
+    (room?.leftDungeon === true) === (world.leftDungeon === true)
   ) {
     return { world, events };
   }
@@ -1437,10 +1536,13 @@ function stepPlay(world, input, dtSeconds, tiles) {
       wrapUp,
       wrapPending,
       hasKey: heldKey,
+      gateKey: heldGate,
       keyChestOpened,
       bossDoorUnlocked,
       doorUnlock,
-      swordLevel: used.swordLevel,
+      swordLevel,
+      swordPickupTaken,
+      leftDungeon: room?.leftDungeon === true,
       damageTaken: damageAfter(world, events),
     },
     events,

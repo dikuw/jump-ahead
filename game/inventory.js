@@ -14,6 +14,7 @@ import { SWORD_DAMAGE, SWORD_NAMES, clampSwordLevel } from './sword.js';
  *   maxHp: number,
  *   potions: number,
  *   hasKey: boolean,
+ *   gateKey?: boolean,
  * }} state
  */
 export function inventoryRows(state) {
@@ -27,6 +28,7 @@ export function inventoryRows(state) {
     hearts: `${state.hp} / ${state.maxHp}`,
     potions: `x ${state.potions}`,
     key: state.hasKey ? 'held' : 'none',
+    gateKey: state.gateKey ? 'held' : 'none',
   };
 }
 
