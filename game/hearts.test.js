@@ -126,7 +126,7 @@ test('both containers raise the maximum to 5 and a save keeps that', () => {
   assert.equal(both.world.hero.hp, MAX_HP);
   assert.equal(both.world.heartDungeon, true);
   const saved = parseSliceResume({
-    version: 8,
+    version: 9,
     maxHearts: 5,
     heartOverworld: true,
     heartDungeon: true,
@@ -156,7 +156,7 @@ test('both containers raise the maximum to 5 and a save keeps that', () => {
   });
   assert.equal(saved, null);
   const dungeon = parseSliceResume({
-    version: 8,
+    version: 9,
     maxHearts: 5,
     heartOverworld: true,
     heartDungeon: true,

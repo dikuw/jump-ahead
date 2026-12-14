@@ -83,7 +83,7 @@ test('bear spawns are deterministic, skip the start, and stay clear of gaps and 
       }
     }
   }
-  const tally = { grass: [0, 0], mountain: [0, 0] };
+  const tally = { grass: [0, 0], mountain: [0, 0], snow: [0, 0] };
   for (let seed = 1; seed <= 200; seed += 1) {
     const world = generateOverworld(seed, 10);
     const spawns = bearSpawns(world, seed);
@@ -96,11 +96,12 @@ test('bear spawns are deterministic, skip the start, and stay clear of gaps and 
         continue;
       }
       const bucket = tally[biome];
+      if (!bucket) continue;
       bucket[1] += 1;
       if (tile) bucket[0] += 1;
     }
   }
-  for (const biome of ['grass', 'mountain']) {
+  for (const biome of ['grass', 'mountain', 'snow']) {
     const rate = tally[biome][0] / tally[biome][1];
     assert.ok(Math.abs(rate - BIOME_SPAWN[biome].bear) < 0.12, `${biome} bear rate ${rate}`);
   }

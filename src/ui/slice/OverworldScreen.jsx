@@ -483,6 +483,17 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
         <View style={{ alignItems: 'center' }}>
           <View style={{ width: fieldWidth, height: fieldHeight, overflow: 'hidden', backgroundColor: palette.darkest }}>
             <OverworldLayer tiles={screen.tiles} scale={scale} tilePoints={tilePoints} />
+            {map.oldMan && state.screenCol === map.start.col && state.screenRow === map.start.row ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: map.oldMan.col * tilePoints,
+                  top: map.oldMan.row * tilePoints,
+                }}>
+                <TileImage source={spriteSource('old_man', scale)} size={tilePoints} />
+              </View>
+            ) : null}
             {map.ironChest &&
             map.ironChest.screenCol === state.screenCol &&
             map.ironChest.screenRow === state.screenRow ? (

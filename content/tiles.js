@@ -201,7 +201,11 @@ export function isSolid(id) {
     id === 'des_rock' ||
     id === 'mtn_pine' ||
     id === 'mtn_boulder' ||
-    id === 'mtn_cliff'
+    id === 'mtn_cliff' ||
+    id === 'snw_pine' ||
+    id === 'snw_boulder' ||
+    id === 'snw_cliff' ||
+    id === 'old_man'
   );
 }
 

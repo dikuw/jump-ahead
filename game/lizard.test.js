@@ -69,6 +69,7 @@ test('lizard HP, creep speed, and tongue timing are the tuned constants', () => 
   assert.equal(BIOME_SPAWN.grass.lizard, 0.1);
   assert.equal(BIOME_SPAWN.desert.lizard, 0.3);
   assert.equal(BIOME_SPAWN.mountain.lizard, 0);
+  assert.equal(BIOME_SPAWN.snow.lizard, 0);
   assert.equal(LIZARD_CLEAR_TILES, 4);
   assert.equal(LIZARD_FRAME_SECONDS, 1 / 6);
   assert.equal(HEART_DROP_CHANCE, 0.15);

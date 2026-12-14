@@ -8,6 +8,7 @@
  * Tune the grid in OVERWORLD_GRIDS. The numbers below shape one screen.
  */
 
+import { INTERACT_MESSAGES } from '../content/interactMessages.js';
 import { isSolid } from '../content/tiles.js';
 import { IRON_SWORD_LINE, raiseSword, swordHitDamage } from './sword.js';
 import { nextSliceBeat } from '../content/sliceBeats.js';
@@ -61,7 +62,7 @@ export const SPAWN_ROW = 10;
 
 /**
  * @typedef {'up' | 'down' | 'left' | 'right'} Facing
- * @typedef {'grass' | 'desert' | 'mountain'} Biome
+ * @typedef {'grass' | 'desert' | 'mountain' | 'snow'} Biome
  * @typedef {{ north: number | null, south: number | null, west: number | null, east: number | null }} Gaps
  * @typedef {{
  *   col: number,
@@ -80,6 +81,7 @@ export const SPAWN_ROW = 10;
  *   entrance: { screenCol: number, screenRow: number, col: number, row: number },
  *   ironChest: { screenCol: number, screenRow: number, col: number, row: number } | null,
  *   heart: { screenCol: number, screenRow: number, col: number, row: number } | null,
+ *   oldMan: { col: number, row: number } | null,
  * }} Overworld
  * @typedef {{
  *   hero: import('./sliceHero.js').SliceHero,
@@ -175,12 +177,24 @@ export function generateOverworld(seed, budgetMinutes) {
     spawn: { col: SPAWN_COL, row: SPAWN_ROW },
     entrance: cave,
     ironChest: placeIronChest(
-      { width: grid.width, height: grid.height, screens, start, spawn: { col: SPAWN_COL, row: SPAWN_ROW }, entrance: cave, ironChest: null, heart: null },
+      {
+        width: grid.width,
+        height: grid.height,
+        screens,
+        start,
+        spawn: { col: SPAWN_COL, row: SPAWN_ROW },
+        entrance: cave,
+        ironChest: null,
+        heart: null,
+        oldMan: null,
+      },
       seed,
     ),
     heart: /** @type {Overworld['heart']} */ (null),
+    oldMan: /** @type {Overworld['oldMan']} */ (null),
   };
   world.heart = placeOverworldHeart(world, seed);
+  world.oldMan = placeOldMan(home, seed);
   return world;
 }
 
@@ -293,7 +307,7 @@ export function stepOverworld(world, state, input, dtSeconds) {
     events.push('swing');
     events.push({ type: 'sword_swing' });
   }
-  const ground = chestTiles(screen, world.ironChest, state.ironChestOpened === true, state.screenCol, state.screenRow);
+  const ground = groundTiles(screen, world, state.ironChestOpened === true, state.screenCol, state.screenRow);
   const moved = slide(hero, input.move, dtSeconds, ground, screen.gaps);
   hero = moved.hero;
   if (moved.depart) {
@@ -322,6 +336,19 @@ export function stepOverworld(world, state, input, dtSeconds) {
         note: IRON_SWORD_LINE,
       },
       events: [{ type: 'sword_found', which: 'iron' }],
+    };
+  }
+  const man = world.oldMan;
+  if (
+    input.interact === true &&
+    man &&
+    state.screenCol === world.start.col &&
+    state.screenRow === world.start.row &&
+    nearTile(hero, man.col, man.row)
+  ) {
+    return {
+      state: { ...state, hero, potions, potionsUsed, note: INTERACT_MESSAGES.old_man },
+      events,
     };
   }
   const fought = fightBears(state, hero, ground, events, dtSeconds);
@@ -464,8 +491,8 @@ export function overworldBeat(budgetMinutes) {
 }
 
 /**
- * A mountain screen at least 70% of the way to the farthest screen, rounded up.
- * If none qualifies, the mountain screen farthest from the start. Ties use the seed.
+ * A snow screen at least 70% of the way to the farthest snow screen, rounded up.
+ * If none qualifies, the snow screen farthest from the start. Ties use the seed.
  * @param {number} seed
  * @param {number} width
  * @param {number} height
@@ -474,26 +501,25 @@ export function overworldBeat(budgetMinutes) {
  */
 function pickEntranceScreen(seed, width, height, start, biomes) {
   /** @type {{ col: number, row: number, dist: number }[]} */
-  const mountains = [];
-  let farthest = 0;
+  const snow = [];
+  let snowFar = 0;
   for (let row = 0; row < height; row += 1) {
     for (let col = 0; col < width; col += 1) {
+      if (biomes[`${col},${row}`] !== 'snow') continue;
       const dist = Math.abs(col - start.col) + Math.abs(row - start.row);
-      if (dist > farthest) farthest = dist;
-      if (biomes[`${col},${row}`] === 'mountain') mountains.push({ col, row, dist });
+      if (dist > snowFar) snowFar = dist;
+      snow.push({ col, row, dist });
     }
   }
-  const need = Math.ceil(ENTRANCE_DISTANCE_SHARE * farthest);
-  const qualified = mountains.filter((cell) => cell.dist >= need);
+  const need = Math.ceil(ENTRANCE_DISTANCE_SHARE * snowFar);
+  const qualified = snow.filter((cell) => cell.dist >= need);
   let pool = qualified;
   if (pool.length === 0) {
-    let best = 0;
-    for (const cell of mountains) if (cell.dist > best) best = cell.dist;
-    pool = mountains.filter((cell) => cell.dist === best);
+    pool = snow.filter((cell) => cell.dist === snowFar);
   }
   const rng = mulberry32(mixSeed(seed, 'entrance-screen'));
   const picked = pool[Math.floor(rng() * pool.length)];
-  if (!picked) throw new Error('The grid has no mountain screen for the entrance');
+  if (!picked) throw new Error('The grid has no snow screen for the entrance');
   return picked;
 }
 
@@ -710,7 +736,7 @@ function paintCliffs(tiles, rng, reserve, look) {
       if (col < 1 || col > 10 || row < 1 || row > 10) break;
       if (countBlocking(tiles) >= cap) return;
       const line = tiles[row];
-      if (line && !isSolid(line[col])) line[col] = 'mtn_cliff';
+      if (line && !isSolid(line[col])) line[col] = look.border;
       if (horizontal) col += 1;
       else row += 1;
     }
@@ -1515,6 +1541,94 @@ function chestTiles(screen, chest, opened, screenCol, screenRow) {
   const line = tiles[chest.row];
   if (line) line[chest.col] = opened ? 'chestOpen' : 'chest';
   return tiles;
+}
+
+/**
+ * The chest overlay, plus the old man on the start screen. He is solid.
+ * The floor tile under him stays in the screen so the drawing can show both.
+ * @param {OverworldScreen} screen
+ * @param {Overworld} world
+ * @param {boolean} opened
+ * @param {number} screenCol
+ * @param {number} screenRow
+ */
+function groundTiles(screen, world, opened, screenCol, screenRow) {
+  const base = chestTiles(screen, world.ironChest, opened, screenCol, screenRow);
+  const man = world.oldMan;
+  if (!man || screenCol !== world.start.col || screenRow !== world.start.row) return base;
+  const tiles = base === screen.tiles ? base.map((row) => row.slice()) : base;
+  const line = tiles[man.row];
+  if (line) line[man.col] = 'old_man';
+  return tiles;
+}
+
+/**
+ * One standing tile on the start screen. The seed orders the candidates.
+ * A tile that would split the gaps is skipped for the next one.
+ * @param {OverworldScreen} screen
+ * @param {number} seed
+ * @returns {{ col: number, row: number } | null}
+ */
+function placeOldMan(screen, seed) {
+  /** @type {{ col: number, row: number }[]} */
+  const spots = [];
+  /** @type {{ col: number, row: number }[]} */
+  const blocked = [];
+  for (let row = 0; row < ROWS; row += 1) {
+    for (let col = 0; col < COLS; col += 1) {
+      if (isSolid(screen.tiles[row]?.[col])) blocked.push({ col, row });
+    }
+  }
+  /** @type {{ col: number, row: number }[]} */
+  const gaps = [];
+  if (screen.gaps.north != null) {
+    gaps.push({ col: screen.gaps.north, row: 0 }, { col: screen.gaps.north + 1, row: 0 });
+  }
+  if (screen.gaps.south != null) {
+    gaps.push({ col: screen.gaps.south, row: ROWS - 1 }, { col: screen.gaps.south + 1, row: ROWS - 1 });
+  }
+  if (screen.gaps.west != null) {
+    gaps.push({ col: 0, row: screen.gaps.west }, { col: 0, row: screen.gaps.west + 1 });
+  }
+  if (screen.gaps.east != null) {
+    gaps.push({ col: COLS - 1, row: screen.gaps.east }, { col: COLS - 1, row: screen.gaps.east + 1 });
+  }
+  for (let row = 1; row < ROWS - 1; row += 1) {
+    for (let col = 1; col < COLS - 1; col += 1) {
+      if (isSolid(screen.tiles[row]?.[col])) continue;
+      if (Math.max(Math.abs(col - SPAWN_COL), Math.abs(row - SPAWN_ROW)) < 3) continue;
+      if (gaps.some((gap) => Math.max(Math.abs(col - gap.col), Math.abs(row - gap.row)) < 2)) continue;
+      if (blocked.some((tile) => Math.max(Math.abs(col - tile.col), Math.abs(row - tile.row)) < 2)) continue;
+      spots.push({ col, row });
+    }
+  }
+  const rng = mulberry32(mixSeed(seed, 'old-man'));
+  for (let i = spots.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    const swap = spots[i];
+    spots[i] = spots[j] ?? spots[i];
+    spots[j] = swap ?? spots[j];
+  }
+  for (const spot of spots) {
+    if (!spot) continue;
+    const tiles = screen.tiles.map((row) => row.slice());
+    const line = tiles[spot.row];
+    if (line) line[spot.col] = 'old_man';
+    if (gapsConnected(tiles, screen.gaps, null)) return spot;
+  }
+  return null;
+}
+
+/**
+ * The hero's center tile is the old man's tile or one of the eight around it.
+ * @param {import('./sliceHero.js').SliceHero} hero
+ * @param {number} col
+ * @param {number} row
+ */
+function nearTile(hero, col, row) {
+  const hereCol = Math.floor((hero.x + TILE / 2) / TILE);
+  const hereRow = Math.floor((hero.y + TILE / 2) / TILE);
+  return Math.abs(hereCol - col) <= 1 && Math.abs(hereRow - row) <= 1;
 }
 
 /**

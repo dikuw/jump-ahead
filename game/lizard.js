@@ -67,7 +67,7 @@ export const LIZARD_FRAME_SECONDS = 1 / 6;
  * @typedef {{
  *   col: number,
  *   row: number,
- *   biome?: 'grass' | 'desert' | 'mountain',
+ *   biome?: 'grass' | 'desert' | 'mountain' | 'snow',
  *   tiles: string[][],
  *   gaps: { north: number | null, south: number | null, west: number | null, east: number | null },
  *   entrance: { col: number, row: number } | null,

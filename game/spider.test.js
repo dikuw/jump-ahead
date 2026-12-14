@@ -52,6 +52,9 @@ test('spider HP, leap, crouch, recovery, and heart chance match the constants', 
   assert.equal(BIOME_SPAWN.mountain.spider, 0.25);
   assert.equal(BIOME_SPAWN.desert.spider, 0.1);
   assert.equal(BIOME_SPAWN.grass.spider, 0);
+  assert.equal(BIOME_SPAWN.snow.spider, 0.25);
+  assert.equal(BIOME_SPAWN.snow.bear, 0.15);
+  assert.equal(BIOME_SPAWN.snow.lizard, 0);
   assert.equal(SPIDER_CLEAR_TILES, 4);
   assert.equal(SPIDER_FRAME_SECONDS, 1 / 6);
   assert.equal(SPIDER_HEART_DROP_CHANCE, 0.2);
@@ -110,7 +113,7 @@ test('spider spawns are deterministic and leave bear and lizard tiles alone', ()
       }
     }
   }
-  const tally = { desert: [0, 0], mountain: [0, 0] };
+  const tally = { desert: [0, 0], mountain: [0, 0], snow: [0, 0] };
   for (let seed = 1; seed <= 200; seed += 1) {
     const world = generateOverworld(seed, 10);
     const spawns = spiderSpawns(world, seed);
@@ -123,11 +126,12 @@ test('spider spawns are deterministic and leave bear and lizard tiles alone', ()
         continue;
       }
       const bucket = tally[biome];
+      if (!bucket) continue;
       bucket[1] += 1;
       if (tile) bucket[0] += 1;
     }
   }
-  for (const biome of ['desert', 'mountain']) {
+  for (const biome of ['desert', 'mountain', 'snow']) {
     const rate = tally[biome][0] / tally[biome][1];
     assert.ok(Math.abs(rate - BIOME_SPAWN[biome].spider) < 0.12, `${biome} spider rate ${rate}`);
   }

@@ -60,7 +60,7 @@ export const BEAR_FRAME_SECONDS = 1 / 3;
  * @typedef {{
  *   col: number,
  *   row: number,
- *   biome?: 'grass' | 'desert' | 'mountain',
+ *   biome?: 'grass' | 'desert' | 'mountain' | 'snow',
  *   tiles: string[][],
  *   gaps: BearGaps,
  *   entrance: { col: number, row: number } | null,
@@ -129,7 +129,7 @@ export function bearSpawns(world, seed) {
 
 /**
  * A roll can miss every screen that allows a bear. One legal tile is then
- * placed on grass or mountain, never where the bear chance is 0.
+ * placed where the bear chance is above zero.
  * @param {BearWorld} world
  * @param {number} seed
  * @param {Record<string, { col: number, row: number } | null>} out

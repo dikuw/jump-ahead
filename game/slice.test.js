@@ -854,7 +854,7 @@ test('the maiden blocks the hero, and the rescue text ends the run', () => {
   assert.equal(after.world.hero.x, finished.world.hero.x);
 
   const body = {
-    version: 8,
+    version: 9,
     maxHearts: 3,
     heartOverworld: false,
     heartDungeon: false,

@@ -268,3 +268,15 @@ The overworld simulator still passes seeds 1 to 1000 at every minute from 10 to 
 The dungeon simulator's times match the run-length section. Ten minutes is still mean 11.14 with 406 of 1000 inside the window. Thirty minutes is still mean 11.23 with none inside. The same-room and illegal-repeat lines are unchanged. The thresholds were not moved. The explorer walks rooms, not tiles inside a room, so it counts a pickup when it enters the container's room. That happened on 10,433 of 21,000 runs. The farthest-room fallback was 0.
 
 This was not played on a phone. Start a run and see 3 hearts. Walk onto the overworld container and see 4 full hearts. Find the dungeon one and see 5. Leave the room, die, and resume, and check that the container stays gone.
+
+## Snow in the north
+
+From 10 minutes up, the northern row of the overworld is snow. A 5-row grid (30 minutes, 6×5) uses the top two rows. The rows under that still get grass, desert, and mountain by the old nearest-seed rule. The start screen and the screens to its left, right, and up stay grass. Across seeds 1 to 1000, the desert fallback (no cell at least 2 screens from both the start and the mountain) did not run at any minute from 10 to 30. The entrance fallback did not run either: the farthest snow screen always sits at least 70% of the way across the snow, so the seed picks among those screens.
+
+Snow screens: 4 on a 4×3 grid (10–14 minutes), 5 on a 5×3 (15–19), 5 on a 5×4 (20–24), 6 on a 6×4 (25–29), and 12 on a 6×5 (30). The cave is on one of those snow screens, framed by snow boulders. Screen distance from the start, for seeds 1, 2, and 3: 10 minutes is 3, 4, 3; 15 minutes is 3, 3, 4; 30 minutes is 6, 5, 6.
+
+One old man stands on the start screen. He is solid, faces down, and does not move. B within one tile opens "Young traveler, the dungeon you seek lies in the snowy mountains to the north." and holds the clock the same way the other message box does. B again closes it. A sword swing does not touch him: the swing only tests bears, lizards, and spiders. Save version 9 drops a version 8 save. His tile and the cave both come from the seed, so the save has no new fields. `overworld_biomes_visited` can include `snow`.
+
+The overworld simulator passes seeds 1 to 1000 at every minute from 10 to 30. The straight path steps on the heart container in 500 of 21,000 runs. The sweep steps on it in 3,581. Walk times for the printed seeds are now 10 minutes straight 10.8, 13.3, 11.3 seconds and sweep 63.3, 68.3, 54.8; 20 minutes straight 14.0, 13.3, 17.3 and sweep 110.0, 111.8, 102.8. The cave is in the north, so those walks are a different path. The pass rules were not loosened.
+
+This was not played on a phone. On a 15-minute run, check that the north is snow, the old man speaks, and the cave is in the snow.

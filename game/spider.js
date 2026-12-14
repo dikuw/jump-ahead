@@ -66,7 +66,7 @@ export const SPIDER_HEART_DROP_CHANCE = 0.2;
  * @typedef {{
  *   col: number,
  *   row: number,
- *   biome?: 'grass' | 'desert' | 'mountain',
+ *   biome?: 'grass' | 'desert' | 'mountain' | 'snow',
  *   tiles: string[][],
  *   gaps: { north: number | null, south: number | null, west: number | null, east: number | null },
  *   entrance: { col: number, row: number } | null,

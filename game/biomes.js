@@ -7,7 +7,7 @@
 
 import { mixSeed, mulberry32 } from '../engine/rng.js';
 
-/** @typedef {'grass' | 'desert' | 'mountain'} Biome */
+/** @typedef {'grass' | 'desert' | 'mountain' | 'snow'} Biome */
 /** @typedef {'bear' | 'lizard' | 'spider'} EnemyKind */
 
 /** Mostly the first floor tile. The other two split what is left. */
@@ -25,6 +25,7 @@ export const BIOME_SPAWN = {
   grass: { bear: 0.25, lizard: 0.1, spider: 0 },
   desert: { bear: 0, lizard: 0.3, spider: 0.1 },
   mountain: { bear: 0.15, lizard: 0, spider: 0.25 },
+  snow: { bear: 0.15, lizard: 0, spider: 0.25 },
 };
 
 /**
@@ -88,6 +89,20 @@ export const BIOME_LOOK = {
     scatterMin: 4,
     scatterSpan: 5,
   },
+  snow: {
+    floors: ['snw_ground_a', 'snw_ground_b', 'snw_ground_c'],
+    border: 'snw_cliff',
+    blockers: ['snw_pine', 'snw_boulder'],
+    blockShare: 0.18,
+    waterChance: 0,
+    waterMin: 2,
+    waterMax: 2,
+    paths: false,
+    cliffs: true,
+    entranceRock: 'snw_boulder',
+    scatterMin: 4,
+    scatterSpan: 5,
+  },
 };
 
 /**
@@ -95,14 +110,25 @@ export const BIOME_LOOK = {
  * @param {EnemyKind} kind
  */
 export function biomeSpawnChance(biome, kind) {
-  if (biome !== 'grass' && biome !== 'desert' && biome !== 'mountain') return 0;
+  if (biome !== 'grass' && biome !== 'desert' && biome !== 'mountain' && biome !== 'snow') return 0;
   return BIOME_SPAWN[biome][kind];
+}
+
+/**
+ * Northern rows that are snow. One row on a 3- or 4-row grid, two on a 5-row grid.
+ * @param {number} height
+ */
+export function snowBand(height) {
+  if (height >= 5) return 2;
+  if (height >= 3) return 1;
+  return 0;
 }
 
 /**
  * Grass on the start and its up, left, and right neighbors. Mountain on a
  * farthest screen. Desert is at least 2 from both. Every run uses all three.
- * Every other screen takes the nearest seed. Ties use the run seed.
+ * Every other non-snow screen takes the nearest seed. Ties use the run seed.
+ * From 10 minutes up, the northern rows are snow and are left out of that pass.
  * @param {number} seed
  * @param {number} width
  * @param {number} height
@@ -111,10 +137,24 @@ export function biomeSpawnChance(biome, kind) {
  * @returns {Record<string, Biome>}
  */
 export function assignBiomes(seed, width, height, start, budgetMinutes) {
+  return layoutBiomes(seed, width, height, start, budgetMinutes).biomes;
+}
+
+/**
+ * Same map as assignBiomes, plus whether desert had to use the far fallback.
+ * @param {number} seed
+ * @param {number} width
+ * @param {number} height
+ * @param {{ col: number, row: number }} start
+ * @param {number} budgetMinutes
+ * @returns {{ biomes: Record<string, Biome>, desertFallback: boolean }}
+ */
+export function layoutBiomes(seed, width, height, start, budgetMinutes) {
+  const snowRows = budgetMinutes >= 10 ? snowBand(height) : 0;
   /** @type {{ col: number, row: number }[]} */
   const cells = [];
   let farthest = 0;
-  for (let row = 0; row < height; row += 1) {
+  for (let row = snowRows; row < height; row += 1) {
     for (let col = 0; col < width; col += 1) {
       cells.push({ col, row });
       const dist = manhattan({ col, row }, start);
@@ -135,22 +175,24 @@ export function assignBiomes(seed, width, height, start, budgetMinutes) {
       !(cell.col === start.col && cell.row === start.row) &&
       !(cell.col === mountain.col && cell.row === mountain.row),
   );
-  const desertPool =
-    away.length > 0
-      ? away
-      : farthestFromBoth(
-          cells.filter(
-            (cell) =>
-              !(cell.col === start.col && cell.row === start.row) &&
-              !(cell.col === mountain.col && cell.row === mountain.row),
-          ),
-          start,
-          mountain,
-        );
+  const desertFallback = away.length === 0;
+  const desertPool = desertFallback
+    ? farthestFromBoth(
+        cells.filter(
+          (cell) =>
+            !(cell.col === start.col && cell.row === start.row) &&
+            !(cell.col === mountain.col && cell.row === mountain.row),
+        ),
+        start,
+        mountain,
+      )
+    : away;
   origins.push({ biome: 'desert', at: pick(seed, 'biome-desert', desertPool) });
-  void budgetMinutes;
   /** @type {Record<string, Biome>} */
   const out = {};
+  for (let row = 0; row < snowRows; row += 1) {
+    for (let col = 0; col < width; col += 1) out[`${col},${row}`] = 'snow';
+  }
   for (const cell of cells) {
     let best = Infinity;
     /** @type {{ biome: Biome, at: { col: number, row: number } }[]} */
@@ -177,9 +219,10 @@ export function assignBiomes(seed, width, height, start, budgetMinutes) {
   ];
   for (const cell of forced) {
     if (cell.col < 0 || cell.row < 0 || cell.col >= width || cell.row >= height) continue;
+    if (cell.row < snowRows) continue;
     out[`${cell.col},${cell.row}`] = 'grass';
   }
-  return out;
+  return { biomes: out, desertFallback };
 }
 
 /**

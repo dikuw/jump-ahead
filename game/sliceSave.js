@@ -1,8 +1,8 @@
 // @ts-check
 
 /**
- * Saved slice run. Version 8 drops saves from before heart containers,
- * including any in-progress version 7 save.
+ * Saved slice run. Version 9 drops saves from before the snow north,
+ * including any in-progress version 8 save.
  * Plain ESM: do not import React, React Native, or Expo.
  */
 
@@ -13,7 +13,7 @@ import { MAX_HP, START_HEARTS } from './sliceHero.js';
 import { POTION_CAP } from './sliceWorld.js';
 
 /** Bump this when the saved shape changes. Older saves are discarded. */
-export const SLICE_RESUME_VERSION = 8;
+export const SLICE_RESUME_VERSION = 9;
 
 export const BUDGET_STEPS = sliceBudgetSteps();
 
