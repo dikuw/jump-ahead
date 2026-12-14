@@ -124,6 +124,7 @@ const STANDABLE = new Set(['floor', 'entry', 'door', 'monk', 'boss']);
  *   maidenId: string,
  *   bossDir: string,
  *   pathIds: string[],
+ *   heart: { roomId: string, col: number, row: number, fallback: boolean, relaxed: boolean },
  * }} Maze
  */
 
@@ -184,7 +185,7 @@ export function buildMaze(runState) {
       last = grown.error;
       continue;
     }
-    return {
+    const built = {
       ...grown,
       seed: runState.seed >>> 0,
       budgetMinutes: runState.budgetMinutes,
@@ -194,6 +195,7 @@ export function buildMaze(runState) {
       extraChest: size.extraChest,
       added: size.added,
     };
+    return { ...built, heart: placeDungeonHeart(/** @type {Maze} */ (built)) };
   }
   throw new Error(`Maze did not grow (${size.rooms} rooms, seed ${runState.seed}): ${last}`);
 }
@@ -450,7 +452,7 @@ function connected(maze, cells) {
 /**
  * @param {() => number} rng
  * @param {number} n
- * @returns {Omit<Maze, 'seed' | 'budgetMinutes' | 'entryElapsed' | 'entryPace' | 'extraChest' | 'added'> | { error: string }}
+ * @returns {Omit<Maze, 'seed' | 'budgetMinutes' | 'entryElapsed' | 'entryPace' | 'extraChest' | 'added' | 'heart'> | { error: string }}
  */
 function grow(rng, n) {
   /** @type {{ x: number, y: number }[]} */
@@ -766,6 +768,88 @@ function grow(rng, n) {
     bossDir,
     pathIds,
   };
+}
+
+/**
+ * One heart container. A dead end that is not the start, the key, the boss,
+ * or the room before the boss. If none exists, the farthest room from the
+ * start that is not the key or the boss. The tile stays off the doors and
+ * the template props. `fallback` is the farthest-room case. `relaxed` means
+ * no tile was two steps clear of those, so a plain floor tile was used.
+ * @param {Maze} maze
+ * @returns {Maze['heart']}
+ */
+export function placeDungeonHeart(maze) {
+  const rng = mulberry32(mixSeed(maze.seed >>> 0, `dungeon-heart:${maze.attempt}`));
+  /** @type {string[]} */
+  const dead = [];
+  for (const id of maze.order) {
+    const room = maze.rooms[id];
+    if (!room?.deadEnd) continue;
+    if (id === maze.startId || id === maze.specialId || id === maze.anteId || id === maze.bossId) continue;
+    dead.push(id);
+  }
+  let roomId = dead[Math.floor(rng() * dead.length)];
+  let fallback = false;
+  if (!roomId) {
+    fallback = true;
+    /** @type {string[]} */
+    let best = [];
+    let bestDist = -1;
+    for (const id of maze.order) {
+      if (id === maze.specialId || id === maze.bossId) continue;
+      const room = maze.rooms[id];
+      if (!room) continue;
+      if (room.dist > bestDist) {
+        bestDist = room.dist;
+        best = [id];
+      } else if (room.dist === bestDist) best.push(id);
+    }
+    roomId = best[Math.floor(rng() * best.length)] ?? maze.startId;
+  }
+  const room = maze.rooms[roomId] ?? maze.rooms[maze.startId];
+  const name = room && roomId === maze.steelId ? 'chest' : room?.template ?? 'start';
+  const dirs = room ? Object.keys(room.links) : [];
+  const grid = paintedGrid(name, dirs);
+  /** @type {{ col: number, row: number }[]} */
+  const clear = [];
+  /** @type {{ col: number, row: number }[]} */
+  const floors = [];
+  for (let row = 0; row < grid.length; row += 1) {
+    for (let col = 0; col < (grid[row]?.length ?? 0); col += 1) {
+      if (grid[row]?.[col] !== 'floor') continue;
+      floors.push({ col, row });
+      if (!nearBlocked(grid, col, row, 2)) clear.push({ col, row });
+    }
+  }
+  const spots = clear.length > 0 ? clear : floors;
+  const spot = spots[Math.floor(rng() * spots.length)] ?? { col: 5, row: 5 };
+  return {
+    roomId: room?.id ?? roomId,
+    col: spot.col,
+    row: spot.row,
+    fallback,
+    relaxed: clear.length === 0,
+  };
+}
+
+/**
+ * @param {string[][]} grid
+ * @param {number} col
+ * @param {number} row
+ * @param {number} gap
+ */
+function nearBlocked(grid, col, row, gap) {
+  for (let y = 0; y < grid.length; y += 1) {
+    const line = grid[y];
+    if (!line) continue;
+    for (let x = 0; x < line.length; x += 1) {
+      const id = line[x];
+      if (id === 'floor' || id === 'wall') continue;
+      if (Math.max(Math.abs(x - col), Math.abs(y - row)) < gap) return true;
+    }
+  }
+  return false;
 }
 
 /**

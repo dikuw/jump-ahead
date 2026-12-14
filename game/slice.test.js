@@ -13,7 +13,7 @@ import { HITBOX, moveBody, overlapsSolid } from './collision.js';
 import { ARCHIVIST_HP, INK_TILES_PER_SECOND, MONK_AGGRO_TILES, assignEnemyRoles, createMonk } from './enemies.js';
 import { facingFromVector, stickVector } from './input.js';
 import { advance, createClock, STEP_MS } from './loop.js';
-import { MAX_HP, createSliceHero, stepSliceHero, TILES_PER_SECOND } from './sliceHero.js';
+import { MAX_HP, START_HEARTS, createSliceHero, stepSliceHero, TILES_PER_SECOND } from './sliceHero.js';
 import { DUST_CAP, capDust, makeDust } from './dust.js';
 import { MAIDEN_COL, MAIDEN_LINES, MAIDEN_ROW, finishTitle } from './maiden.js';
 import { parseSliceResume } from './sliceSave.js';
@@ -194,14 +194,14 @@ test('the sword hits once, ahead of the hero, then waits out its cooldown', () =
 test('contact costs a heart, knockback stops on a wall, and death restores three hearts', () => {
   const idle = { move: { x: 0, y: 0 }, attack: false };
   const hit = play(createSliceHero({ col: 1, row: 1 }), [createMonk(TILE, TILE)], idle);
-  assert.equal(hit.world.hero.hp, 4);
+  assert.equal(hit.world.hero.hp, START_HEARTS - 1);
   assert.ok(hit.events.includes('hurt'));
   const overlapped = play(
     { ...hit.world.hero, x: TILE, y: TILE },
     [createMonk(TILE, TILE)],
     idle,
   );
-  assert.equal(overlapped.world.hero.hp, 4);
+  assert.equal(overlapped.world.hero.hp, START_HEARTS - 1);
 
   const stopped = knockback(TILE, TILE, 'left', OPEN);
   assert.equal(overlapsSolid(stopped.x, stopped.y, OPEN), false);
@@ -327,7 +327,7 @@ test('an open door fades into the next room and ignores input during the fade', 
   assert.equal(swapped.world.roomName, 'combat_a');
   assert.equal(swapped.world.hero.x, ROOMS.combat_a.spawn.col * TILE);
   assert.equal(swapped.world.hero.y, ROOMS.combat_a.spawn.row * TILE);
-  assert.equal(swapped.world.hero.hp, 5);
+  assert.equal(swapped.world.hero.hp, START_HEARTS);
   assert.equal(swapped.world.sealed, false);
   assert.equal(swapped.world.tiles[ROOMS.combat_a.door.row][ROOMS.combat_a.door.col], 'doorLocked');
   const arrived = stepWorld(swapped.world, { move: { x: 1, y: 0 }, attack: true }, 0.15);
@@ -425,7 +425,7 @@ test('potions heal, monk hearts drop, and both follow the room', () => {
 
   const boss = createWorld({ roomName: 'boss', rng: () => 0 });
   const drank = stepWorld(
-    { ...boss, potions: 1, hero: { ...boss.hero, hp: 3 } },
+    { ...boss, maxHearts: MAX_HP, potions: 1, hero: { ...boss.hero, hp: 3 } },
     { move: { x: 1, y: 0 }, attack: false, usePotion: true },
     1 / 60,
   );
@@ -438,7 +438,7 @@ test('potions heal, monk hearts drop, and both follow the room', () => {
   assert.equal(drank.world.pickups.length, 0);
 
   const full = stepWorld(
-    { ...boss, potions: 1, hero: { ...boss.hero, hp: MAX_HP } },
+    { ...boss, maxHearts: MAX_HP, potions: 1, hero: { ...boss.hero, hp: MAX_HP } },
     { ...idle, usePotion: true },
     1 / 60,
   );
@@ -448,7 +448,7 @@ test('potions heal, monk hearts drop, and both follow the room', () => {
   assert.equal(full.events.includes('potion'), false);
 
   const topped = stepWorld(
-    { ...boss, potions: 1, hero: { ...boss.hero, hp: 4 } },
+    { ...boss, maxHearts: MAX_HP, potions: 1, hero: { ...boss.hero, hp: 4 } },
     { ...idle, usePotion: true },
     1 / 60,
   );
@@ -502,6 +502,7 @@ test('potions heal, monk hearts drop, and both follow the room', () => {
   const waiting = stepWorld(
     {
       ...struck.world,
+      maxHearts: MAX_HP,
       hero: { ...struck.world.hero, x: drop.x, y: drop.y, hp: MAX_HP },
     },
     idle,
@@ -616,7 +617,7 @@ test('a chest opens once, a sign speaks, and a campfire restores hearts', () => 
   for (let i = 0; i < 60; i += 1) {
     holder = stepWorld(holder, { ...idle, interactHeld: true }, 1 / 60).world;
   }
-  assert.equal(holder.hero.hp, 5);
+  assert.equal(holder.hero.hp, START_HEARTS);
   const dropped = stepWorld(
     { ...holder, hero: { ...holder.hero, hp: 1 }, campfireHold: 0.4 },
     idle,
@@ -853,7 +854,10 @@ test('the maiden blocks the hero, and the rescue text ends the run', () => {
   assert.equal(after.world.hero.x, finished.world.hero.x);
 
   const body = {
-    version: 7,
+    version: 8,
+    maxHearts: 3,
+    heartOverworld: false,
+    heartDungeon: false,
     swordLevel: 1,
     ironChestOpened: false,
     ironFoundMinutes: null,
@@ -1238,6 +1242,7 @@ test('hurt, hearts, the door, and potions each emit one sound', () => {
   const heart = stepWorld(
     {
       ...fight,
+      maxHearts: MAX_HP,
       hero: { ...fight.hero, hp: 4 },
       pickups: [{ x: fight.hero.x, y: fight.hero.y, age: 0 }],
     },
@@ -1249,6 +1254,7 @@ test('hurt, hearts, the door, and potions each emit one sound', () => {
   const full = stepWorld(
     {
       ...fight,
+      maxHearts: MAX_HP,
       hero: { ...fight.hero, hp: 5 },
       pickups: [{ x: fight.hero.x, y: fight.hero.y, age: 0 }],
     },
@@ -1294,7 +1300,7 @@ test('hurt, hearts, the door, and potions each emit one sound', () => {
   assert.equal(count(capped.events, 'potion_pickup'), 0);
 
   const drank = stepWorld(
-    { ...chest, potions: 1, hero: { ...chest.hero, hp: 3 } },
+    { ...chest, maxHearts: MAX_HP, potions: 1, hero: { ...chest.hero, hp: 3 } },
     { ...idle, usePotion: true },
     1 / 60,
   );
@@ -1302,7 +1308,7 @@ test('hurt, hearts, the door, and potions each emit one sound', () => {
   assert.equal(drank.world.hero.hp, 5);
   assert.equal(count(drank.events, 'potion_drink'), 1);
   const refused = stepWorld(
-    { ...chest, potions: 1, hero: { ...chest.hero, hp: 5 } },
+    { ...chest, maxHearts: MAX_HP, potions: 1, hero: { ...chest.hero, hp: 5 } },
     { ...idle, usePotion: true },
     1 / 60,
   );

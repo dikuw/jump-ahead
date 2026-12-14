@@ -11,7 +11,7 @@ import { BIOME_LOOK, ENTRANCE_DISTANCE_SHARE, biomeSpawnChance } from '../game/b
 import { COLS, ROWS, sliceBudgetSteps } from '../game/constants.js';
 import { lizardSpawns } from '../game/lizard.js';
 import { SPAWN_COL, SPAWN_ROW, generateOverworld } from '../game/overworld.js';
-import { TILES_PER_SECOND } from '../game/sliceHero.js';
+import { START_HEARTS, TILES_PER_SECOND } from '../game/sliceHero.js';
 import { spiderSpawns } from '../game/spider.js';
 
 const SEEDS = 1000;
@@ -19,6 +19,9 @@ const BUDGETS = sliceBudgetSteps();
 
 /** @type {string[]} */
 const failures = [];
+let straightPickups = 0;
+let sweepPickups = 0;
+let heartRuns = 0;
 
 for (const budget of BUDGETS) {
   for (let seed = 1; seed <= SEEDS; seed += 1) {
@@ -46,9 +49,22 @@ for (const budget of BUDGETS) {
     if (!canReachEntrance(world)) {
       failures.push(`${budget} min seed ${seed}  entrance is not reachable from the spawn`);
     }
+    heartRuns += 1;
+    const from = { c: world.spawn.col, r: world.spawn.row, sc: world.start.col, sr: world.start.row };
+    const goal = {
+      c: world.entrance.col,
+      r: world.entrance.row,
+      sc: world.entrance.screenCol,
+      sr: world.entrance.screenRow,
+    };
+    if (pathCrossesHeart(world, from, goal)) straightPickups += 1;
+    if (sweepCrossesHeart(world)) sweepPickups += 1;
   }
 }
 
+console.log(
+  `overworld hero starts at ${START_HEARTS} hearts; straight path picks up the container on ${straightPickups} of ${heartRuns}; sweep picks it up on ${sweepPickups}`,
+);
 if (failures.length > 0) {
   for (const line of failures) console.log(line);
   console.log(`FAIL  ${failures.length}`);
@@ -421,4 +437,87 @@ function cross(screen, col, row) {
     return { c: col, r: 0, sc: screen.col, sr: screen.row + 1 };
   }
   return null;
+}
+
+/**
+ * The shortest walk from `from` to `goal`. True when that walk steps on the container.
+ * @param {import('../game/overworld.js').Overworld} world
+ * @param {{ c: number, r: number, sc: number, sr: number }} from
+ * @param {{ c: number, r: number, sc: number, sr: number }} goal
+ */
+function pathCrossesHeart(world, from, goal) {
+  const heart = world.heart;
+  if (!heart) return false;
+  const want = `${heart.screenCol},${heart.screenRow},${heart.col},${heart.row}`;
+  /** @type {Map<string, string | null>} */
+  const prev = new Map();
+  const startKey = `${from.sc},${from.sr},${from.c},${from.r}`;
+  prev.set(startKey, null);
+  /** @type {{ c: number, r: number, sc: number, sr: number }[]} */
+  const queue = [from];
+  let found = false;
+  while (queue.length > 0) {
+    const cell = queue.shift();
+    if (!cell) continue;
+    const screen = world.screens[cell.sr]?.[cell.sc];
+    if (!screen) continue;
+    if (isSolid(screen.tiles[cell.r]?.[cell.c])) continue;
+    if (cell.sc === goal.sc && cell.sr === goal.sr && cell.c === goal.c && cell.r === goal.r) {
+      found = true;
+      break;
+    }
+    const next = [
+      { c: cell.c + 1, r: cell.r, sc: cell.sc, sr: cell.sr },
+      { c: cell.c - 1, r: cell.r, sc: cell.sc, sr: cell.sr },
+      { c: cell.c, r: cell.r + 1, sc: cell.sc, sr: cell.sr },
+      { c: cell.c, r: cell.r - 1, sc: cell.sc, sr: cell.sr },
+    ];
+    const hop = cross(screen, cell.c, cell.r);
+    if (hop) next.push(hop);
+    for (const step of next) {
+      if (step.c < 0 || step.r < 0 || step.c >= COLS || step.r >= ROWS) continue;
+      const key = `${step.sc},${step.sr},${step.c},${step.r}`;
+      if (prev.has(key)) continue;
+      prev.set(key, `${cell.sc},${cell.sr},${cell.c},${cell.r}`);
+      queue.push(step);
+    }
+  }
+  if (!found) return false;
+  let cursor = /** @type {string | null} */ (`${goal.sc},${goal.sr},${goal.c},${goal.r}`);
+  while (cursor) {
+    if (cursor === want) return true;
+    cursor = prev.get(cursor) ?? null;
+  }
+  return false;
+}
+
+/**
+ * @param {import('../game/overworld.js').Overworld} world
+ */
+function sweepCrossesHeart(world) {
+  /** @type {{ col: number, row: number }[]} */
+  const order = [];
+  for (let row = world.height - 1; row >= 0; row -= 1) {
+    for (let col = 0; col < world.width; col += 1) order.push({ col, row });
+  }
+  let sc = world.start.col;
+  let sr = world.start.row;
+  let c = world.spawn.col;
+  let r = world.spawn.row;
+  let hearts = START_HEARTS;
+  for (const screen of order) {
+    const stand = standOn(world, screen.col, screen.row);
+    const goal =
+      screen.col === world.entrance.screenCol && screen.row === world.entrance.screenRow
+        ? { c: world.entrance.col, r: world.entrance.row, sc: screen.col, sr: screen.row }
+        : { c: stand.c, r: stand.r, sc: screen.col, sr: screen.row };
+    const from = { c, r, sc, sr };
+    if (hearts === START_HEARTS && pathCrossesHeart(world, from, goal)) hearts = START_HEARTS + 1;
+    c = goal.c;
+    r = goal.r;
+    sc = goal.sc;
+    sr = goal.sr;
+    if (screen.col === world.entrance.screenCol && screen.row === world.entrance.screenRow) return hearts > START_HEARTS;
+  }
+  return hearts > START_HEARTS;
 }

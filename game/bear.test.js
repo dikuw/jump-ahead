@@ -324,6 +324,7 @@ test('a heart uses the monk drop, and a full hero does not take it', () => {
     map,
     {
       ...dropping.state,
+      maxHearts: 5,
       hero: { ...dropping.state.hero, x: dropping.state.pickups[0].x, y: dropping.state.pickups[0].y, hp: 5, invuln: 0 },
     },
     IDLE,
@@ -336,6 +337,7 @@ test('a heart uses the monk drop, and a full hero does not take it', () => {
     map,
     {
       ...dropping.state,
+      maxHearts: 5,
       hero: { ...dropping.state.hero, x: dropping.state.pickups[0].x, y: dropping.state.pickups[0].y, hp: 4, invuln: 0 },
     },
     IDLE,

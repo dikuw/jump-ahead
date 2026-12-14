@@ -29,7 +29,7 @@ import {
   toggleMinimap,
 } from '../../../game/minimap.js';
 import { CAMPFIRE_SECONDS, FADE_SECONDS, ROOM_FADE_SECONDS, createWorld, stepWorld } from '../../../game/sliceWorld.js';
-import { MAX_HP } from '../../../game/sliceHero.js';
+import { START_HEARTS } from '../../../game/sliceHero.js';
 import { swordSwingFile } from '../../../game/sword.js';
 import { advance, createClock } from '../../../game/loop.js';
 import { createRunState, recordBeat } from '../../../engine/director.js';
@@ -112,6 +112,13 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       roomName: opened.beat.room,
       tier: opened.maze.rooms[opened.mazeId]?.tier ?? 0,
       hp: handoff ? handoff.hearts : resume ? resume.hearts : undefined,
+      maxHearts: handoff
+        ? handoff.maxHearts
+        : resume && typeof resume.maxHearts === 'number'
+          ? resume.maxHearts
+          : undefined,
+      heartOverworld: handoff ? handoff.heartOverworld === true : resume ? resume.heartOverworld === true : false,
+      heartDungeon: resume ? resume.heartDungeon === true : false,
       potions: handoff ? handoff.potions : resume ? resume.potions : undefined,
       potionsUsed: handoff ? handoff.potionsUsed : resume ? resume.potionsUsed : undefined,
       potionsFound: resume ? resume.potionsFound : undefined,
@@ -707,6 +714,9 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       beatId: beatRef.current.id,
       tier: tension.tier,
       hearts: current.hero.hp,
+      maxHearts: current.maxHearts ?? START_HEARTS,
+      heartOverworld: current.heartOverworld === true,
+      heartDungeon: current.heartDungeon === true,
       potions: current.potions ?? 0,
       potionsFound: current.potionsFound ?? 0,
       potionsUsed: current.potionsUsed ?? 0,
@@ -747,10 +757,12 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
     });
   };
   const decorIndex = mazeRoom ? mazeRoom.decorIndex : tension.index;
-  const decor = useMemo(
-    () => placeDecor(roomByName(world.roomName), opened.seed, decorIndex, tension.tier),
-    [world.roomName, world.mazeId, opened.seed, decorIndex, tension.tier],
-  );
+  const heartSpot = world.maze?.heart;
+  const decor = useMemo(() => {
+    const placed = placeDecor(roomByName(world.roomName), opened.seed, decorIndex, tension.tier);
+    if (!heartSpot || world.mazeId !== heartSpot.roomId) return placed;
+    return placed.filter((item) => item.col !== heartSpot.col || item.row !== heartSpot.row);
+  }, [world.roomName, world.mazeId, opened.seed, decorIndex, tension.tier, heartSpot]);
   decorRef.current = decor;
   const line = world.sign || world.note;
   const mapModel = buildMinimap(world.maze, world.mazeId, world.visited ?? [], width, mapSprite);
@@ -770,7 +782,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       <View style={{ width: '100%', paddingHorizontal: 16, paddingTop: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <View style={{ flexDirection: 'row', gap: 2 }}>
-            {Array.from({ length: MAX_HP }, (_, index) => (
+            {Array.from({ length: world.maxHearts ?? START_HEARTS }, (_, index) => (
               <TileImage
                 key={index}
                 source={spriteSource(index < hero.hp ? 'heartFull' : 'heartEmpty', scale)}
@@ -960,6 +972,17 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
               />
             ) : null,
           )}
+          {heartSpot && !world.heartDungeon && world.mazeId === heartSpot.roomId ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: heartSpot.col * tilePoints,
+                top: heartSpot.row * tilePoints,
+              }}>
+              <TileImage source={require('../../../assets/sprites/item_heart_container.png')} size={tilePoints} />
+            </View>
+          ) : null}
           {(world.pickups ?? []).map((drop, index) => (
             <View
               key={`${drop.x},${drop.y},${index}`}
@@ -1293,7 +1316,7 @@ export function SliceScreen({ budget, onQuit, onFinish, resume = null, handoff =
       <ItemsPanel
         swordLevel={world.swordLevel ?? 1}
         hp={world.hero.hp}
-        maxHp={MAX_HP}
+        maxHp={world.maxHearts ?? START_HEARTS}
         potions={world.potions ?? 0}
         hasKey={world.hasKey === true}
         scale={scale}

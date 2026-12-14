@@ -34,7 +34,8 @@ import { capDust, dustFromDeaths, stepDust } from './dust.js';
 import { ghostsFromDeaths, stepGhosts } from './deathGhost.js';
 import { HERO_DEATH_SECONDS, HERO_FLASH_SECONDS, poseBones, spawnBones } from './heroDeath.js';
 import { facingFromVector } from './input.js';
-import { MAX_HP, createSliceHero, TILES_PER_SECOND } from './sliceHero.js';
+import { placeOverworldHeart } from './hearts.js';
+import { MAX_HP, START_HEARTS, clampMaxHearts, createSliceHero, TILES_PER_SECOND } from './sliceHero.js';
 import { HEART_DROP_CHANCE, HEART_DROP_SECONDS, POTION_CAP, POTION_HEAL, RESPAWN_HP } from './sliceWorld.js';
 
 const INSET = (TILE - HITBOX) / 2;
@@ -78,6 +79,7 @@ export const SPAWN_ROW = 10;
  *   spawn: { col: number, row: number },
  *   entrance: { screenCol: number, screenRow: number, col: number, row: number },
  *   ironChest: { screenCol: number, screenRow: number, col: number, row: number } | null,
+ *   heart: { screenCol: number, screenRow: number, col: number, row: number } | null,
  * }} Overworld
  * @typedef {{
  *   hero: import('./sliceHero.js').SliceHero,
@@ -89,6 +91,8 @@ export const SPAWN_ROW = 10;
  *   enteredDungeon: boolean,
  *   swordLevel: number,
  *   ironChestOpened: boolean,
+ *   maxHearts: number,
+ *   heartOverworld: boolean,
  *   note: string | null,
  *   seed: number,
  *   killed: string[],
@@ -163,7 +167,7 @@ export function generateOverworld(seed, budgetMinutes) {
   clearSpawn(home.tiles, BIOME_LOOK.grass.floors[0]);
   const cave = findEntrance(screens);
   if (!cave) throw new Error('The overworld has no entrance');
-  return {
+  const world = {
     width: grid.width,
     height: grid.height,
     screens,
@@ -171,10 +175,13 @@ export function generateOverworld(seed, budgetMinutes) {
     spawn: { col: SPAWN_COL, row: SPAWN_ROW },
     entrance: cave,
     ironChest: placeIronChest(
-      { width: grid.width, height: grid.height, screens, start, spawn: { col: SPAWN_COL, row: SPAWN_ROW }, entrance: cave, ironChest: null },
+      { width: grid.width, height: grid.height, screens, start, spawn: { col: SPAWN_COL, row: SPAWN_ROW }, entrance: cave, ironChest: null, heart: null },
       seed,
     ),
+    heart: /** @type {Overworld['heart']} */ (null),
   };
+  world.heart = placeOverworldHeart(world, seed);
+  return world;
 }
 
 /**
@@ -194,13 +201,15 @@ export function generateOverworld(seed, budgetMinutes) {
  *   spidersKilled?: string[],
  *   swordLevel?: number,
  *   ironChestOpened?: boolean,
+ *   maxHearts?: number,
+ *   heartOverworld?: boolean,
  * }} [options]
  * @returns {OverworldState}
  */
 export function beginOverworld(world, options = {}) {
   const screenCol = options.screenCol ?? world.start.col;
   const screenRow = options.screenRow ?? world.start.row;
-  const hero = createSliceHero({ col: world.spawn.col, row: world.spawn.row }, options.hp ?? MAX_HP);
+  const hero = createSliceHero({ col: world.spawn.col, row: world.spawn.row }, options.hp ?? START_HEARTS);
   if (options.x != null && options.y != null) {
     hero.x = options.x;
     hero.y = options.y;
@@ -224,6 +233,8 @@ export function beginOverworld(world, options = {}) {
     enteredDungeon: false,
     swordLevel: options.swordLevel ?? 1,
     ironChestOpened: options.ironChestOpened === true,
+    maxHearts: clampMaxHearts(options.maxHearts ?? START_HEARTS),
+    heartOverworld: options.heartOverworld === true,
     note: null,
     seed,
     killed,
@@ -263,10 +274,11 @@ export function stepOverworld(world, state, input, dtSeconds) {
   let hero = state.hero;
   let potions = state.potions;
   let potionsUsed = state.potionsUsed;
-  if (input.usePotion && potions > 0 && hero.hp > 0 && hero.hp < MAX_HP && potions <= POTION_CAP) {
+  const heartMax = state.maxHearts ?? START_HEARTS;
+  if (input.usePotion && potions > 0 && hero.hp > 0 && hero.hp < heartMax && potions <= POTION_CAP) {
     potions -= 1;
     potionsUsed += 1;
-    hero = { ...hero, hp: Math.min(MAX_HP, hero.hp + POTION_HEAL) };
+    hero = { ...hero, hp: Math.min(heartMax, hero.hp + POTION_HEAL) };
     events.push('potion');
     events.push({ type: 'potion_drink' });
   }
@@ -314,6 +326,24 @@ export function stepOverworld(world, state, input, dtSeconds) {
   }
   const fought = fightBears(state, hero, ground, events, dtSeconds);
   hero = tickTimers(fought.hero, dtSeconds);
+  let maxHearts = state.maxHearts ?? START_HEARTS;
+  let heartOverworld = state.heartOverworld === true;
+  const heartSpot = world.heart;
+  if (
+    !fought.lethal &&
+    hero.hp > 0 &&
+    !heartOverworld &&
+    maxHearts < MAX_HP &&
+    heartSpot &&
+    heartSpot.screenCol === state.screenCol &&
+    heartSpot.screenRow === state.screenRow &&
+    rectsOverlap(bodyRect(hero.x, hero.y), { x: heartSpot.col * TILE, y: heartSpot.row * TILE, w: TILE, h: TILE })
+  ) {
+    maxHearts += 1;
+    hero = { ...hero, hp: maxHearts };
+    heartOverworld = true;
+    events.push({ type: 'heart_container' });
+  }
   if (fought.lethal) {
     return {
       state: {
@@ -351,6 +381,8 @@ export function stepOverworld(world, state, input, dtSeconds) {
     fought.killed === state.killed &&
     fought.lizardsKilled === state.lizardsKilled &&
     fought.spidersKilled === state.spidersKilled &&
+    maxHearts === (state.maxHearts ?? START_HEARTS) &&
+    heartOverworld === (state.heartOverworld === true) &&
     !enteredDungeon
   ) {
     return { state, events };
@@ -361,6 +393,8 @@ export function stepOverworld(world, state, input, dtSeconds) {
       hero,
       potions,
       potionsUsed,
+      maxHearts,
+      heartOverworld,
       enteredDungeon,
       bears: fought.bears,
       lizards: fought.lizards,
@@ -1163,7 +1197,7 @@ function fightBears(state, hero, tiles, events, dtSeconds) {
     }
   }
   if (!lethal) {
-    const collected = collectHearts(pickups, hero, dtSeconds);
+    const collected = collectHearts(pickups, hero, dtSeconds, state.maxHearts ?? START_HEARTS);
     pickups = collected.pickups;
     if (collected.gained > 0) hero = { ...hero, hp: collected.hp };
     for (let index = 0; index < collected.gained; index += 1) events.push({ type: 'heart_pickup' });
@@ -1248,8 +1282,9 @@ function heartDrop(seed, id, x, y, kind) {
  * @param {import('./sliceWorld.js').HeartPickup[]} pickups
  * @param {import('./sliceHero.js').SliceHero} hero
  * @param {number} dtSeconds
+ * @param {number} maxHearts
  */
-function collectHearts(pickups, hero, dtSeconds) {
+function collectHearts(pickups, hero, dtSeconds, maxHearts) {
   if (pickups.length === 0) return { pickups, hp: hero.hp, gained: 0 };
   let hp = hero.hp;
   let gained = 0;
@@ -1260,8 +1295,8 @@ function collectHearts(pickups, hero, dtSeconds) {
     const age = drop.age + dtSeconds;
     if (age >= HEART_DROP_SECONDS) continue;
     const tile = { x: drop.x, y: drop.y, w: TILE, h: TILE };
-    if (hp > 0 && hp < MAX_HP && rectsOverlap(body, tile)) {
-      hp = Math.min(MAX_HP, hp + 1);
+    if (hp > 0 && hp < maxHearts && rectsOverlap(body, tile)) {
+      hp = Math.min(maxHearts, hp + 1);
       gained += 1;
       continue;
     }
@@ -1505,10 +1540,11 @@ function stepOverworldNote(state, input) {
   let hero = state.hero;
   /** @type {import('./sliceWorld.js').WorldEvent[]} */
   const events = [];
-  if (input.usePotion && potions > 0 && hero.hp > 0 && hero.hp < MAX_HP && potions <= POTION_CAP) {
+  const heartMax = state.maxHearts ?? START_HEARTS;
+  if (input.usePotion && potions > 0 && hero.hp > 0 && hero.hp < heartMax && potions <= POTION_CAP) {
     potions -= 1;
     potionsUsed += 1;
-    hero = { ...hero, hp: Math.min(MAX_HP, hero.hp + POTION_HEAL) };
+    hero = { ...hero, hp: Math.min(heartMax, hero.hp + POTION_HEAL) };
     events.push('potion');
     events.push({ type: 'potion_drink' });
   }

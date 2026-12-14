@@ -250,3 +250,21 @@ The overworld still takes 25% of the budget. The director takes any whole minute
 Every minute from 10 to 30 misses the ±15% window. The dungeon finishes near 11 minutes at all of them. Ten minutes is mean 11.14, with 406 of 1000 inside. Seventeen minutes is mean 11.07, with 68 inside. Thirty minutes is mean 11.23, with none inside. From 20 minutes on, none of the 1000 runs sit inside the window. The boss, the exit, and the maiden still end every run. The thresholds were not changed. Raising the cap of 20 would lengthen the long budgets. Putting the scale back to 1 would shorten them. Neither is applied.
 
 This was not played on a phone. Pick 10, 17, and 30 and check the label, the overworld size, and that the dungeon is 20 rooms. A full 17-minute run and a full 30-minute run were not timed on a device. The dungeon simulator puts both near 11 minutes before the overworld walk.
+
+## Heart containers
+
+A new run starts with 3 hearts. That number is `START_HEARTS` in `game/sliceHero.js`. The hero, the HUD, a new save, and both simulators read it. The absolute cap is `START_HEARTS + 2`, which is 5. Death still restores `START_HEARTS` (3), even after a container. The text game's own heart constant is unchanged.
+
+One container sits on the overworld and one in the dungeon. Walking onto the tile raises the maximum by 1 and fills every heart, plays `heart_container.wav`, and removes the item. It does not play the normal heart sound. The new heart is drawn full on that same update. There is no separate empty frame. The row shows the current maximum, so it is 3, then 4, then 5. Five hearts is the same width the HUD already used when the maximum was always 5, so it still fits beside the potion and the clock.
+
+The overworld container is a seeded tile, not written into the screen. It is not on the start screen or the cave screen. It is off the shortest screen route to the cave when another screen exists. The tile is at least two tiles in from the edge, walkable, and not on an enemy spawn or the iron chest. For a 15-minute seed the spots are: seed 1 screen (4, 2) tile (2, 6); seed 2 screen (3, 0) tile (2, 9); seed 3 screen (4, 0) tile (6, 3).
+
+The dungeon container is a dead end that is not the start, the key room, the boss, or the room before the boss. It sits on a floor tile at least two tiles from the doors and the template props. The floor decoration that would have used that cell is skipped, so nothing covers the container. Across 42,000 mazes (every minute from 10 to 30, seeds 1 to 1000, fresh and after the overworld estimate) the farthest-room fallback happened 0 times. A sample of 4,000 of those also never had to relax the two-tile gap. For a 15-minute seed the rooms are: seed 1 room 0,2 (`combat_e`) tile (9, 5); seed 2 room 1,-1 (`combat_g`) tile (7, 7); seed 3 room -1,1 (`chest`) tile (1, 10). Seed 3's room is a chest room. The container is on the floor, not inside the chest.
+
+Collected flags and the current maximum are saved. Save version 8 drops a version 7 save. Campfires, potions, and enemy heart drops still heal by the same amounts, and they stop at the current maximum instead of always 5.
+
+The overworld simulator still passes seeds 1 to 1000 at every minute from 10 to 30. The 10-minute and 20-minute walk times are unchanged (straight 13.0, 10.5, 10.8 and 16.0, 16.8, 12.8 seconds; sweep 64.5, 45.5, 60.3 and 117.0, 115.8, 101.3). The simulated hero starts at 3. The straight tile path steps on the container in 518 of 21,000 runs. The sweep steps on it in 2,968. The container's screen is off the fewest-screen route, and the tile path can still enter that screen.
+
+The dungeon simulator's times match the run-length section. Ten minutes is still mean 11.14 with 406 of 1000 inside the window. Thirty minutes is still mean 11.23 with none inside. The same-room and illegal-repeat lines are unchanged. The thresholds were not moved. The explorer walks rooms, not tiles inside a room, so it counts a pickup when it enters the container's room. That happened on 10,433 of 21,000 runs. The farthest-room fallback was 0.
+
+This was not played on a phone. Start a run and see 3 hearts. Walk onto the overworld container and see 4 full hearts. Find the dungeon one and see 5. Leave the room, die, and resume, and check that the container stays gone.

@@ -54,12 +54,12 @@ import { HERO_DEATH_SECONDS, HERO_FLASH_SECONDS, poseBones, spawnBones } from '.
 import { decorLine } from './interact.js';
 import { MAIDEN_COL, MAIDEN_LINES, MAIDEN_ROW } from './maiden.js';
 import { ARRIVE_FACING, DOOR_AT, OPPOSITE, paintedGrid, standCell } from './maze.js';
-import { createSliceHero, MAX_HP, stepSliceHero } from './sliceHero.js';
+import { createSliceHero, MAX_HP, START_HEARTS, clampMaxHearts, stepSliceHero } from './sliceHero.js';
 import { STEEL_SWORD_LINE, raiseSword, swordHitDamage } from './sword.js';
 
 export const FADE_SECONDS = 0.35;
 export const ROOM_FADE_SECONDS = 0.15;
-export const RESPAWN_HP = 3;
+export const RESPAWN_HP = START_HEARTS;
 export const CAMPFIRE_SECONDS = 2;
 export const POTION_CAP = 2;
 export const POTION_HEAL = 2;
@@ -74,7 +74,7 @@ export const HEART_DROP_SECONDS = 8;
  * @typedef {import('./enemies.js').Shot} Shot
  * @typedef {import('../content/rooms.js').Cell} Cell
  * @typedef {'play' | 'dying' | 'fadeOut' | 'fadeIn' | 'roomOut' | 'roomIn'} Phase
- * @typedef {'swing' | 'hurt' | 'potion' | { type: 'sword_swing' } | { type: 'enemy_died', kind: 'monk' | 'archivist' | 'warden' | 'bear' | 'lizard' | 'spider' } | { type: 'hero_hurt' } | { type: 'hero_died' } | { type: 'heart_pickup' } | { type: 'door_open' } | { type: 'potion_pickup' } | { type: 'potion_drink' } | { type: 'key_found' } | { type: 'sword_found', which: 'iron' | 'steel' }} WorldEvent
+ * @typedef {'swing' | 'hurt' | 'potion' | { type: 'sword_swing' } | { type: 'enemy_died', kind: 'monk' | 'archivist' | 'warden' | 'bear' | 'lizard' | 'spider' } | { type: 'hero_hurt' } | { type: 'hero_died' } | { type: 'heart_pickup' } | { type: 'heart_container' } | { type: 'door_open' } | { type: 'potion_pickup' } | { type: 'potion_drink' } | { type: 'key_found' } | { type: 'sword_found', which: 'iron' | 'steel' }} WorldEvent
  * @typedef {{ x: number, y: number, age: number }} HeartPickup
  * @typedef {{
  *   hero: SliceHero,
@@ -123,6 +123,9 @@ export const HEART_DROP_SECONDS = 8;
  *   wrapPending: boolean,
  *   hasKey: boolean,
  *   swordLevel: number,
+ *   maxHearts: number,
+ *   heartOverworld: boolean,
+ *   heartDungeon: boolean,
  *   keyChestOpened: boolean,
  *   bossDoorUnlocked: boolean,
  *   doorUnlock: 'key' | 'wrap_it_up' | null,
@@ -243,6 +246,9 @@ function carry(world, loaded, phase, fade, deaths) {
     wrapPending: world.wrapPending === true,
     hasKey: world.hasKey === true,
     swordLevel: world.swordLevel ?? 1,
+    maxHearts: world.maxHearts ?? START_HEARTS,
+    heartOverworld: world.heartOverworld === true,
+    heartDungeon: world.heartDungeon === true,
     keyChestOpened: world.keyChestOpened === true,
     bossDoorUnlocked: world.bossDoorUnlocked === true,
     doorUnlock: world.doorUnlock === 'key' || world.doorUnlock === 'wrap_it_up' ? world.doorUnlock : null,
@@ -282,6 +288,9 @@ function carry(world, loaded, phase, fade, deaths) {
  *   wrapPending?: boolean,
  *   hasKey?: boolean,
  *   swordLevel?: number,
+ *   maxHearts?: number,
+ *   heartOverworld?: boolean,
+ *   heartDungeon?: boolean,
  *   keyChestOpened?: boolean,
  *   bossDoorUnlocked?: boolean,
  *   doorUnlock?: 'key' | 'wrap_it_up' | null,
@@ -298,7 +307,7 @@ export function createWorld(options = {}) {
     ...loadRoom(
       roomName,
       rng,
-      options.hp ?? MAX_HP,
+      options.hp ?? START_HEARTS,
       lootTaken,
       options.bossHp === undefined ? null : options.bossHp,
       options.tier ?? 0,
@@ -336,6 +345,9 @@ export function createWorld(options = {}) {
     wrapPending: options.wrapPending === true,
     hasKey: options.hasKey === true,
     swordLevel: options.swordLevel ?? 1,
+    maxHearts: clampMaxHearts(options.maxHearts ?? START_HEARTS),
+    heartOverworld: options.heartOverworld === true,
+    heartDungeon: options.heartDungeon === true,
     keyChestOpened: options.keyChestOpened === true,
     bossDoorUnlocked: options.bossDoorUnlocked === true,
     doorUnlock: options.doorUnlock === 'key' || options.doorUnlock === 'wrap_it_up' ? options.doorUnlock : null,
@@ -864,7 +876,7 @@ function interact(world, hero, interactEdge, held, dtSeconds) {
   if (held && onFire && hero.hp > 0) {
     campfireHold += dtSeconds;
     if (campfireHold + 1e-4 >= CAMPFIRE_SECONDS) {
-      hero = { ...hero, hp: MAX_HP };
+      hero = { ...hero, hp: world.maxHearts ?? START_HEARTS };
       campfireHold = 0;
     }
   } else if (campfireHold !== 0) {
@@ -931,10 +943,11 @@ function stepNote(world, input) {
   let potionsUsed = world.potionsUsed ?? 0;
   /** @type {WorldEvent[]} */
   const events = [];
-  if (input.usePotion && potions > 0 && hero.hp > 0 && hero.hp < MAX_HP) {
+  const heartMax = world.maxHearts ?? START_HEARTS;
+  if (input.usePotion && potions > 0 && hero.hp > 0 && hero.hp < heartMax) {
     potions -= 1;
     potionsUsed += 1;
-    hero = { ...hero, hp: Math.min(MAX_HP, hero.hp + POTION_HEAL) };
+    hero = { ...hero, hp: Math.min(heartMax, hero.hp + POTION_HEAL) };
     events.push('potion');
     events.push({ type: 'potion_drink' });
   }
@@ -961,10 +974,11 @@ function stepPlay(world, input, dtSeconds, tiles) {
   let potions = world.potions ?? 0;
   let potionsUsed = world.potionsUsed ?? 0;
   const talking = world.roomName === 'maiden' && world.maidenLine != null;
-  if (input.usePotion && potions > 0 && hero.hp > 0 && hero.hp < MAX_HP) {
+  const heartMax = world.maxHearts ?? START_HEARTS;
+  if (input.usePotion && potions > 0 && hero.hp > 0 && hero.hp < heartMax) {
     potions -= 1;
     potionsUsed += 1;
-    hero = { ...hero, hp: Math.min(MAX_HP, hero.hp + POTION_HEAL) };
+    hero = { ...hero, hp: Math.min(heartMax, hero.hp + POTION_HEAL) };
     events.push('potion');
     events.push({ type: 'potion_drink' });
   }
@@ -1168,10 +1182,26 @@ function stepPlay(world, input, dtSeconds, tiles) {
   }
 
   hero = tickHero(hero, dtSeconds);
-  const collected = takeHearts(pickups, hero, dtSeconds);
+  const collected = takeHearts(pickups, hero, dtSeconds, world.maxHearts ?? START_HEARTS);
   pickups = collected.pickups;
   if (collected.gained > 0) hero = { ...hero, hp: collected.hp };
   for (let index = 0; index < collected.gained; index += 1) events.push({ type: 'heart_pickup' });
+  let maxHearts = world.maxHearts ?? START_HEARTS;
+  let heartDungeon = world.heartDungeon === true;
+  const heartSpot = world.maze?.heart;
+  if (
+    hero.hp > 0 &&
+    !heartDungeon &&
+    maxHearts < MAX_HP &&
+    heartSpot &&
+    world.mazeId === heartSpot.roomId &&
+    rectsOverlap(bodyRect(hero.x, hero.y), { x: heartSpot.col * TILE, y: heartSpot.row * TILE, w: TILE, h: TILE })
+  ) {
+    maxHearts += 1;
+    hero = { ...hero, hp: maxHearts };
+    heartDungeon = true;
+    events.push({ type: 'heart_container' });
+  }
   const heartsPickedUp = (world.heartsPickedUp ?? 0) + collected.gained;
   const potionsBeforeChest = potions;
   const used = interact(
@@ -1238,6 +1268,8 @@ function stepPlay(world, input, dtSeconds, tiles) {
     potionsUsed,
     heartsPickedUp,
     pickups,
+    maxHearts,
+    heartDungeon,
   };
   if (rescued) {
     return {
@@ -1358,6 +1390,8 @@ function stepPlay(world, input, dtSeconds, tiles) {
     potionsFound === (world.potionsFound ?? 0) &&
     potionsUsed === (world.potionsUsed ?? 0) &&
     heartsPickedUp === (world.heartsPickedUp ?? 0) &&
+    maxHearts === (world.maxHearts ?? START_HEARTS) &&
+    heartDungeon === (world.heartDungeon === true) &&
     pickups === (world.pickups ?? NO_PICKUPS) &&
     ghosts === (world.ghosts ?? NO_GHOSTS) &&
     dust === (world.dust ?? NO_DUST) &&
@@ -1530,9 +1564,10 @@ function heartDrops(before, after, rng) {
  * @param {HeartPickup[]} pickups
  * @param {SliceHero} hero
  * @param {number} dtSeconds
+ * @param {number} maxHearts
  * @returns {{ pickups: HeartPickup[], hp: number, gained: number }}
  */
-function takeHearts(pickups, hero, dtSeconds) {
+function takeHearts(pickups, hero, dtSeconds, maxHearts) {
   if (pickups.length === 0) return { pickups, hp: hero.hp, gained: 0 };
   let hp = hero.hp;
   let gained = 0;
@@ -1543,8 +1578,8 @@ function takeHearts(pickups, hero, dtSeconds) {
     const age = drop.age + dtSeconds;
     if (age >= HEART_DROP_SECONDS) continue;
     const tile = { x: drop.x, y: drop.y, w: TILE, h: TILE };
-    if (hp > 0 && hp < MAX_HP && rectsOverlap(body, tile)) {
-      hp = Math.min(MAX_HP, hp + 1);
+    if (hp > 0 && hp < maxHearts && rectsOverlap(body, tile)) {
+      hp = Math.min(maxHearts, hp + 1);
       gained += 1;
       continue;
     }

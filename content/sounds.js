@@ -20,6 +20,7 @@ export const SOUND_FILES = {
   hero_hurt: 'hero_hurt.wav',
   hero_death: 'hero_death.wav',
   heart_pickup: 'heart_pickup.wav',
+  heart_container: 'heart_container.wav',
   door_open: 'door_open.wav',
   potion_pickup: 'potion_pickup.wav',
   potion_drink: 'potion_drink.wav',
@@ -54,6 +55,7 @@ export function soundIdFor(event) {
   if (event.type === 'hero_hurt') return 'hero_hurt';
   if (event.type === 'hero_died') return 'hero_death';
   if (event.type === 'heart_pickup') return 'heart_pickup';
+  if (event.type === 'heart_container') return 'heart_container';
   if (event.type === 'door_open') return 'door_open';
   if (event.type === 'potion_pickup') return 'potion_pickup';
   if (event.type === 'potion_drink') return 'potion_drink';

@@ -17,7 +17,7 @@ import { advance, createClock } from '../../../game/loop.js';
 import { itemsBlocked } from '../../../game/inventory.js';
 import { releasedInputs, spritePointFor } from '../../../game/minimap.js';
 import { beginOverworld, generateOverworld, handoffDirector, stepOverworld } from '../../../game/overworld.js';
-import { MAX_HP } from '../../../game/sliceHero.js';
+import { START_HEARTS } from '../../../game/sliceHero.js';
 import { swordSwingFile } from '../../../game/sword.js';
 import { formatClock, roundMinutes } from '../format.js';
 import { styles } from '../styles.js';
@@ -104,6 +104,8 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
             spidersKilled: Array.isArray(resume.spidersKilled) ? resume.spidersKilled : [],
             swordLevel: typeof resume.swordLevel === 'number' ? resume.swordLevel : 1,
             ironChestOpened: resume.ironChestOpened === true,
+            maxHearts: typeof resume.maxHearts === 'number' ? resume.maxHearts : undefined,
+            heartOverworld: resume.heartOverworld === true,
           }
         : { seed: opened.seed },
     ),
@@ -274,6 +276,8 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
           seed: opened.seed,
           startedAt: opened.startedAt,
           hearts: stateRef.current.hero.hp,
+          maxHearts: stateRef.current.maxHearts ?? START_HEARTS,
+          heartOverworld: stateRef.current.heartOverworld === true,
           potions: stateRef.current.potions,
           potionsUsed: stateRef.current.potionsUsed,
           activeMinutes: actual,
@@ -390,6 +394,8 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
       entryY: current.entry.y,
       facing: current.entry.facing,
       hearts: current.hero.hp,
+      maxHearts: current.maxHearts ?? START_HEARTS,
+      heartOverworld: current.heartOverworld === true,
       potions: current.potions,
       potionsUsed: current.potionsUsed,
       activeMinutes: snap.activeMinutes,
@@ -419,7 +425,7 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
         <View style={{ width: '100%', paddingHorizontal: 16, paddingTop: 2 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <View style={{ flexDirection: 'row', gap: 2 }}>
-              {Array.from({ length: MAX_HP }, (_, index) => (
+              {Array.from({ length: state.maxHearts ?? START_HEARTS }, (_, index) => (
                 <TileImage
                   key={index}
                   source={spriteSource(index < hero.hp ? 'heartFull' : 'heartEmpty', scale)}
@@ -514,6 +520,20 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
                 );
               }),
             )}
+            {map.heart &&
+            !state.heartOverworld &&
+            map.heart.screenCol === state.screenCol &&
+            map.heart.screenRow === state.screenRow ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: map.heart.col * tilePoints,
+                  top: map.heart.row * tilePoints,
+                }}>
+                <TileImage source={require('../../../assets/sprites/item_heart_container.png')} size={tilePoints} />
+              </View>
+            ) : null}
             {(state.pickups ?? []).map((drop, index) => (
               <View
                 key={`heart-${drop.x},${drop.y},${index}`}
@@ -785,7 +805,7 @@ export function OverworldScreen({ budget, onQuit, onEnter, resume = null }) {
         <ItemsPanel
           swordLevel={state.swordLevel ?? 1}
           hp={state.hero.hp}
-          maxHp={MAX_HP}
+          maxHp={state.maxHearts ?? START_HEARTS}
           potions={state.potions}
           hasKey={false}
           scale={scale}

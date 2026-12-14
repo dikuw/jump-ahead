@@ -1,19 +1,19 @@
 // @ts-check
 
 /**
- * Saved slice run. Version 7 drops saves from before the one-minute slider,
- * including a 5-minute run and any in-progress version 6 save.
+ * Saved slice run. Version 8 drops saves from before heart containers,
+ * including any in-progress version 7 save.
  * Plain ESM: do not import React, React Native, or Expo.
  */
 
 import { sliceBeatById } from '../content/sliceBeats.js';
 import { COLS, ROWS, TILE, overworldGrid, sliceBudgetSteps } from './constants.js';
 import { BOSS_HP } from './enemies.js';
-import { MAX_HP } from './sliceHero.js';
+import { MAX_HP, START_HEARTS } from './sliceHero.js';
 import { POTION_CAP } from './sliceWorld.js';
 
 /** Bump this when the saved shape changes. Older saves are discarded. */
-export const SLICE_RESUME_VERSION = 7;
+export const SLICE_RESUME_VERSION = 8;
 
 export const BUDGET_STEPS = sliceBudgetSteps();
 
@@ -55,9 +55,7 @@ export function parseSliceResume(raw) {
   if (!Number.isInteger(saved.tier) || /** @type {number} */ (saved.tier) < 0 || /** @type {number} */ (saved.tier) > 3) {
     return null;
   }
-  if (!whole(saved.hearts) || /** @type {number} */ (saved.hearts) < 1 || /** @type {number} */ (saved.hearts) > MAX_HP) {
-    return null;
-  }
+  if (!heartFields(saved, true)) return null;
   if (!whole(saved.potions) || /** @type {number} */ (saved.potions) < 0 || /** @type {number} */ (saved.potions) > POTION_CAP) {
     return null;
   }
@@ -213,9 +211,7 @@ function parseOverworld(saved) {
   if (saved.facing !== 'up' && saved.facing !== 'down' && saved.facing !== 'left' && saved.facing !== 'right') {
     return null;
   }
-  if (!whole(saved.hearts) || /** @type {number} */ (saved.hearts) < 1 || /** @type {number} */ (saved.hearts) > MAX_HP) {
-    return null;
-  }
+  if (!heartFields(saved, false)) return null;
   if (!whole(saved.potions) || /** @type {number} */ (saved.potions) < 0 || /** @type {number} */ (saved.potions) > POTION_CAP) {
     return null;
   }
@@ -232,6 +228,27 @@ function parseOverworld(saved) {
   if (!Array.isArray(spidersKilled) || !spidersKilled.every((item) => typeof item === 'string')) return null;
   if (!swordFields(saved)) return null;
   return { ...saved, bearsKilled, lizardsKilled, spidersKilled };
+}
+
+/**
+ * Current hearts stay inside the run's maximum. The maximum is the start
+ * plus one for each container already collected.
+ * @param {Record<string, unknown>} saved
+ * @param {boolean} dungeon
+ */
+function heartFields(saved, dungeon) {
+  if (!whole(saved.maxHearts)) return false;
+  const maxHearts = /** @type {number} */ (saved.maxHearts);
+  if (maxHearts < START_HEARTS || maxHearts > MAX_HP) return false;
+  if (typeof saved.heartOverworld !== 'boolean') return false;
+  const dungeonTaken = dungeon ? saved.heartDungeon === true : false;
+  if (dungeon && typeof saved.heartDungeon !== 'boolean') return false;
+  const containers = (saved.heartOverworld ? 1 : 0) + (dungeonTaken ? 1 : 0);
+  if (maxHearts !== START_HEARTS + containers) return false;
+  if (!whole(saved.hearts) || /** @type {number} */ (saved.hearts) < 1 || /** @type {number} */ (saved.hearts) > maxHearts) {
+    return false;
+  }
+  return true;
 }
 
 /**

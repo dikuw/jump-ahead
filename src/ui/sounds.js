@@ -19,6 +19,7 @@ const SOURCES = {
   hero_hurt: require('../../assets/sounds/hero_hurt.wav'),
   hero_death: require('../../assets/sounds/hero_death.wav'),
   heart_pickup: require('../../assets/sounds/heart_pickup.wav'),
+  heart_container: require('../../assets/sounds/heart_container.wav'),
   door_open: require('../../assets/sounds/door_open.wav'),
   potion_pickup: require('../../assets/sounds/potion_pickup.wav'),
   potion_drink: require('../../assets/sounds/potion_drink.wav'),

@@ -32,6 +32,7 @@ import { sliceBeatById } from '../content/sliceBeats.js';
 import { createRunState } from '../engine/director.js';
 import { mixSeed, mulberry32 } from '../engine/rng.js';
 import { WALK_MINUTES, buildMaze, layoutFault } from '../game/maze.js';
+import { START_HEARTS } from '../game/sliceHero.js';
 
 const RUNS = 1000;
 const SIGMA = 0.15;
@@ -119,6 +120,7 @@ function play(budget, seed) {
   let bossDeaths = 0;
   let flawlessBoss = false;
   let foughtBoss = false;
+  let pickedContainer = false;
   /** @type {Set<string>} */
   const seen = new Set();
 
@@ -136,6 +138,7 @@ function play(budget, seed) {
     const taken = roomMinutes(beat, rng);
     active += taken.minutes;
     played.push(beat);
+    if (maze.heart && maze.heart.roomId === id) pickedContainer = true;
   }
 
   /**
@@ -189,6 +192,10 @@ function play(budget, seed) {
     active,
     boss_deaths: bossDeaths,
     flawless_boss: foughtBoss && flawlessBoss,
+    pickedContainer,
+    heartFallback: maze.heart?.fallback === true,
+    hearts: pickedContainer ? START_HEARTS + 1 : START_HEARTS,
+    maxHearts: pickedContainer ? START_HEARTS + 1 : START_HEARTS,
   };
 }
 
@@ -247,6 +254,8 @@ function simulate(budget) {
   let distinctSum = 0;
   let maxAppearances = 0;
   let backToBack = 0;
+  let heartPickups = 0;
+  let heartFallbacks = 0;
   /** @type {number[]} */
   const actives = [];
   for (let index = 0; index < RUNS; index += 1) {
@@ -256,6 +265,8 @@ function simulate(budget) {
     activeSum += run.active;
     bossDeathSum += run.boss_deaths;
     if (run.flawless_boss) flawless += 1;
+    if (run.pickedContainer) heartPickups += 1;
+    if (run.heartFallback) heartFallbacks += 1;
     if (Math.abs(run.active - budget) <= tolerance) within += 1;
     const boss = run.played[run.played.length - 3];
     const exit = run.played[run.played.length - 2];
@@ -292,6 +303,8 @@ function simulate(budget) {
     p90: rank(actives, 90),
     above,
     below,
+    heartPickups,
+    heartFallbacks,
   };
 }
 
@@ -306,6 +319,8 @@ function rank(sorted, p) {
 
 function checkLayouts() {
   let faults = 0;
+  let heartFallback = 0;
+  let heartMazes = 0;
   for (const budget of BUDGETS) {
     /** @type {Map<number, number>} */
     const fresh = new Map();
@@ -315,6 +330,7 @@ function checkLayouts() {
     let added = 0;
     let camp = 0;
     let second = 0;
+    let budgetHearts = 0;
     for (let seed = 1; seed <= RUNS; seed += 1) {
       const maze = buildMaze(createRunState(budget, seed));
       const fault = layoutFault(maze);
@@ -327,9 +343,11 @@ function checkLayouts() {
       if (maze.added) added += 1;
       if (maze.campfireId) camp += 1;
       if (maze.secondChestId) second += 1;
+      if (maze.heart?.fallback) budgetHearts += 1;
       const spent = createRunState(budget, seed);
       spent.elapsedMinutes = budget * 0.25;
       const cave = buildMaze(spent);
+      if (cave.heart?.fallback) budgetHearts += 1;
       const caveFault = layoutFault(cave);
       if (caveFault) {
         faults += 1;
@@ -353,9 +371,13 @@ function checkLayouts() {
         `padded ${added}`,
         `campfire ${camp}`,
         `second chest ${second}`,
+        `heart fallback ${budgetHearts}`,
       ].join('  '),
     );
+    heartFallback += budgetHearts;
+    heartMazes += RUNS * 2;
   }
+  console.log(`dungeon heart fallback ${heartFallback} of ${heartMazes} mazes`);
   console.log(`crossing ${WALK_MINUTES} min (9 tiles at 4 tiles a second)`);
   console.log('the explorer opens the key chest, then walks to the antechamber');
   return faults;
@@ -396,8 +418,14 @@ function main() {
   const blockers = [];
   const faults = checkLayouts();
   if (faults > 0) blockers.push(`layout faults ${faults}`);
+  let heartPickups = 0;
+  let heartFallbacks = 0;
+  let heartRuns = 0;
   for (const budget of BUDGETS) {
     const report = simulate(budget);
+    heartPickups += report.heartPickups;
+    heartFallbacks += report.heartFallbacks;
+    heartRuns += report.runs;
     const required = budget === 5;
     const notes = judge(report, required);
     console.log(
@@ -430,6 +458,9 @@ function main() {
     if (required) blockers.push(...notes);
     else blockers.push(...notes.filter((line) => line.includes('same room twice')));
   }
+  console.log(
+    `explorer starts at ${START_HEARTS} hearts; the room path picks up the dungeon container on ${heartPickups} of ${heartRuns}; farthest-room fallback ${heartFallbacks}`,
+  );
   if (blockers.length > 0) {
     console.log('FAIL');
     const nodeProcess = /** @type {{ exitCode?: number }} */ (globalThis.process);

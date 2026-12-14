@@ -14,7 +14,24 @@ import { facingFromVector } from './input.js';
 /** About four tiles a second, in every direction. The stick length scales it. */
 export const TILES_PER_SECOND = 4;
 
-export const MAX_HP = 5;
+/** Hearts at the start of a run, and the maximum until a container is found. */
+export const START_HEARTS = 3;
+
+/** One on the overworld and one in the dungeon. */
+export const HEART_CONTAINER_TOTAL = 2;
+
+/** Starting hearts plus both containers. Heals never go past this. */
+export const MAX_HP = START_HEARTS + HEART_CONTAINER_TOTAL;
+
+/**
+ * @param {unknown} value
+ * @returns {number}
+ */
+export function clampMaxHearts(value) {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < START_HEARTS) return START_HEARTS;
+  if (value > MAX_HP) return MAX_HP;
+  return value;
+}
 
 /**
  * @typedef {'up' | 'down' | 'left' | 'right'} Facing
@@ -36,7 +53,7 @@ export const MAX_HP = 5;
  * @param {number} [hp]
  * @returns {SliceHero}
  */
-export function createSliceHero(spawn = ROOMS.start.spawn, hp = MAX_HP) {
+export function createSliceHero(spawn = ROOMS.start.spawn, hp = START_HEARTS) {
   return {
     x: spawn.col * TILE,
     y: spawn.row * TILE,
